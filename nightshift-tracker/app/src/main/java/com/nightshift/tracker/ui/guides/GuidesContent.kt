@@ -9,6 +9,8 @@ package com.nightshift.tracker.ui.guides
 data class GuideSection(
     val heading: String,
     val lines: List<String>,
+    /** Render 1., 2., 3. instead of bullets, where the order is the point. */
+    val numbered: Boolean = false,
 )
 
 data class Guide(
@@ -16,6 +18,8 @@ data class Guide(
     val oneLiner: String,
     val sections: List<GuideSection>,
     val contraindications: List<String>, // rendered as the red section
+    /** Optional line under the red block, for a guide that needs its own. */
+    val footer: String? = null,
 )
 
 const val GUIDES_DISCLAIMER =
@@ -25,6 +29,114 @@ const val GUIDES_DISCLAIMER =
 
 val guides =
     listOf(
+        Guide(
+            title = "Common night calls",
+            oneLiner = "The shape of every call, then the seven you'll actually get.",
+            sections =
+                listOf(
+                    GuideSection(
+                        "Every call",
+                        listOf(
+                            "See the patient.",
+                            "Obs, trend, ABCDE.",
+                            "Bedside tests: BSL, ECG, VBG, bladder scan.",
+                            "First-line treatment.",
+                            "Sick or unsure: call the reg. MET criteria: call the MET.",
+                            "Write the note, hand over anything still open.",
+                        ),
+                        numbered = true,
+                    ),
+                    GuideSection(
+                        "Fever",
+                        listOf(
+                            "Look: chest, wound, lines and cannula sites, urine, calves, drains, abdomen.",
+                            "Ix: FBC, UEC, CRP, VBG and lactate, blood cultures x2 before antibiotics, urine MCS, CXR.",
+                            "Sepsis flags (low BP, lactate over 2, new confusion, RR over 22): cultures, " +
+                                "antibiotics within the hour, fluids, call reg now.",
+                            "Stable with a source sample planned (eg joint aspirate): ask before starting antibiotics.",
+                            "Transfusion running: stop it, treat as a reaction.",
+                        ),
+                    ),
+                    GuideSection(
+                        "Low urine output",
+                        listOf(
+                            "Target over 0.5 mL/kg/h.",
+                            "Catheter: check for kinks, flush. No catheter: bladder scan.",
+                            "Fluid status: obs, balance chart, drain losses, intake.",
+                            "Ix: UEC, VBG for K and lactate. Withhold nephrotoxics (NSAIDs, ACEi, ARB, gentamicin).",
+                            "Dry: 250 to 500 mL crystalloid, reassess. Careful with heart failure, elderly, fluid restriction.",
+                            "Call reg: anuria, K over 6, rising creatinine, no response to a bolus, any urology or renal post-op.",
+                        ),
+                    ),
+                    GuideSection(
+                        "Nausea and vomiting",
+                        listOf(
+                            "Cause first: ileus or obstruction, opioids, raised ICP (head injury or SDH with " +
+                                "headache, drowsiness or GCS drop is urgent), DKA, hypercalcaemia, MI, sepsis.",
+                            "Check: abdo exam, GCS, BSL, ECG, UEC.",
+                            "Rx: ondansetron 4 mg or metoclopramide 10 mg. No metoclopramide in obstruction or " +
+                                "Parkinson's. Check QTc.",
+                            "Obstruction: NBM, NGT, IV fluids, imaging, call reg.",
+                        ),
+                    ),
+                    GuideSection(
+                        "Delirium",
+                        listOf(
+                            "It's a symptom. PINCHME: Pain, Infection, Nutrition, Constipation, Hydration, " +
+                                "Medication, Environment. Plus hypoxia, retention, BSL, alcohol withdrawal.",
+                            "Check: sats, BSL, bladder scan, bowel chart, med chart (opioids, benzos, anticholinergics).",
+                            "Non-drug first: lights, reorient, glasses, hearing aids, family.",
+                            "Drugs only if a danger to self or others: haloperidol 0.5 mg. Not in Parkinson's, " +
+                                "Lewy body or long QT.",
+                        ),
+                    ),
+                    GuideSection(
+                        "Fasting diabetic",
+                        listOf(
+                            "BSL every 1 to 2 hours, target 5 to 10.",
+                            "Type 1: never stop basal insulin. Hold mealtime doses.",
+                            "Type 2: hold metformin, sulfonylureas and SGLT2 inhibitors. On an SGLT2i and " +
+                                "unwell: check ketones.",
+                            "Under 4: hypo protocol, IV 10% glucose if NBM. Over 15: ketones, call.",
+                            "PET scan: ring nuclear medicine for their BSL and insulin rules.",
+                        ),
+                    ),
+                    GuideSection(
+                        "Transfusion reaction",
+                        listOf(
+                            "STOP the transfusion. Keep the line open with saline on a new giving set.",
+                            "Check patient ID against the unit. Obs and ABCDE.",
+                            "Mild (temp rise under 1.5 degrees, well, or itch only): paracetamol or " +
+                                "antihistamine, discuss restarting slowly.",
+                            "Severe (rigors, low BP, breathless, chest or loin pain, dark urine, wheeze): do " +
+                                "not restart. Anaphylaxis gets adrenaline 0.5 mg IM. Think haemolysis, sepsis, " +
+                                "TACO, TRALI.",
+                            "Ix: FBC, UEC, LFT, LDH, haptoglobin, DAT, repeat group and crossmatch, coags, " +
+                                "blood cultures, urinalysis.",
+                            "Unit and giving set back to blood bank. Tell blood bank and the reg. Incident report.",
+                        ),
+                    ),
+                    GuideSection(
+                        "Handover format",
+                        listOf(
+                            "Team heading, then initials and MRN.",
+                            "Line 1: what happened and what I did.",
+                            "Line 2: what the day team needs to do.",
+                            "Open loops only. Finished jobs go in the notes, not the handover.",
+                        ),
+                    ),
+                ),
+            contraindications =
+                listOf(
+                    "No metoclopramide in bowel obstruction or Parkinson's.",
+                    "No haloperidol in Parkinson's, Lewy body dementia or long QT.",
+                    "Type 1 diabetes: never stop the basal insulin, fasting or not.",
+                    "Severe transfusion reaction: do NOT restart the unit, whatever it looks like afterwards.",
+                    "Don't bolus fluid without thinking in heart failure, the elderly, or anyone fluid restricted.",
+                    "Don't start antibiotics ahead of a planned source sample without asking first.",
+                ),
+            footer = "Memory aid only. Check eTG, AMH and CHS policy.",
+        ),
         Guide(
             title = "IV fluids",
             oneLiner = "Maintenance vs replacement vs resus — decide which one you're doing first.",

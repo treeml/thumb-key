@@ -110,7 +110,12 @@ fun GuideCard(guide: Guide) {
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        section.lines.forEach { line -> Bullet(line, CardBody) }
+                        section.lines.forEachIndexed { index, line ->
+                            // A numbered section is one where the order is the
+                            // instruction, so it gets 1./2./3. rather than
+                            // bullets that say nothing about sequence.
+                            Bullet(line, CardBody, marker = if (section.numbered) "${index + 1}." else "•")
+                        }
                     }
                 }
                 // Red contraindications block — always last, always visible when open.
@@ -129,6 +134,13 @@ fun GuideCard(guide: Guide) {
                     )
                     guide.contraindications.forEach { line -> Bullet(line, DangerBody) }
                 }
+                guide.footer?.let { footer ->
+                    Text(
+                        footer,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
             }
         }
     }
@@ -138,9 +150,10 @@ fun GuideCard(guide: Guide) {
 private fun Bullet(
     text: String,
     color: Color,
+    marker: String = "•",
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("•", color = color, style = MaterialTheme.typography.bodyMedium)
+        Text(marker, color = color, style = MaterialTheme.typography.bodyMedium)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
     }
 }
