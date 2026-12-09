@@ -151,12 +151,28 @@ class Repository(
             bed
         }
 
-    /** Renaming a bed rewrites the label on its jobs, so notes stay truthful. */
-    suspend fun updateBed(bed: Bed) =
+    /**
+     * Change one thing about a bed, against the row as it is RIGHT NOW.
+     *
+     * The previous API took a whole Bed and wrote it. Every caller therefore
+     * had to hold a copy of the bed, and a screen that held a stale copy wrote
+     * its stale fields back over newer ones — which is exactly how editing a
+     * bed label silently erased the MRN typed into the same dialog a moment
+     * earlier. Taking a transform instead means a write can only ever carry
+     * the field it meant to change; nothing else can ride along behind it.
+     */
+    suspend fun editBed(bedId: String, change: (Bed) -> Bed) =
         commit {
-            bedDao.upsert(bed)
-            jobDao.forBedOnce(bed.id).forEach { job ->
-                if (job.bed != bed.label) jobDao.update(job.copy(bed = bed.label))
+            val current = bedDao.byId(bedId)
+            if (current != null) {
+                val updated = change(current)
+                bedDao.upsert(updated)
+                // Renaming rewrites the label on its jobs, so notes stay truthful.
+                if (updated.label != current.label) {
+                    jobDao.forBedOnce(bedId).forEach { job ->
+                        if (job.bed != updated.label) jobDao.update(job.copy(bed = updated.label))
+                    }
+                }
             }
         }
 

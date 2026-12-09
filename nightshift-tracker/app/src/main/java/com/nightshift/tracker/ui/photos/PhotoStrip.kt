@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,7 +85,10 @@ fun PhotoStrip(
     val photoFlow = remember(ownerId) { vm.photosFor(ownerId) }
     val photos by photoFlow.collectAsStateWithLifecycle(emptyList())
     var pending by remember { mutableStateOf<String?>(null) }
-    var viewing by remember { mutableStateOf<Photo?>(null) }
+    // The ID, not the row — same reason as the bed dialog. Only the caption is
+    // editable here so nothing could be clobbered yet, but the shape of the bug
+    // is identical and it is not worth leaving loaded.
+    var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val camera =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
@@ -103,7 +107,7 @@ fun PhotoStrip(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         ) {
             photos.forEach { photo ->
-                Thumbnail(photo = photo, onClick = { viewing = photo })
+                Thumbnail(photo = photo, onClick = { viewingId = photo.id })
             }
             NsAction(
                 label = if (photos.isEmpty()) "Take photo" else "Add",
@@ -125,17 +129,22 @@ fun PhotoStrip(
         }
     }
 
-    viewing?.let { photo ->
-        PhotoViewer(
-            photo = photo,
-            generation = generation,
-            onCaption = { vm.setPhotoCaption(photo, it) },
-            onDelete = {
-                vm.deletePhotoWithUndo(photo)
-                viewing = null
-            },
-            onDismiss = { viewing = null },
-        )
+    viewingId?.let { id ->
+        val photo = photos.firstOrNull { it.id == id }
+        if (photo == null) {
+            viewingId = null
+        } else {
+            PhotoViewer(
+                photo = photo,
+                generation = generation,
+                onCaption = { vm.setPhotoCaption(photo, it) },
+                onDelete = {
+                    vm.deletePhotoWithUndo(photo)
+                    viewingId = null
+                },
+                onDismiss = { viewingId = null },
+            )
+        }
     }
 }
 

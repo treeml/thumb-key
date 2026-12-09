@@ -86,6 +86,9 @@ interface BedDao {
     @Query("SELECT * FROM beds WHERE shiftId = :shiftId ORDER BY createdAt")
     suspend fun forShiftOnce(shiftId: String): List<Bed>
 
+    @Query("SELECT * FROM beds WHERE id = :id")
+    suspend fun byId(id: String): Bed?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(bed: Bed)
 

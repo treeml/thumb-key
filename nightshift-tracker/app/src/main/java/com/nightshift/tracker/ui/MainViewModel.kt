@@ -531,10 +531,12 @@ class MainViewModel(
         if (bedId != null) captureSeed.value = ""
     }
 
-    fun updateBed(bed: Bed) = viewModelScope.launch { repo.updateBed(bed) }
+    /** Edit one field of a bed without carrying a stale copy of the others. */
+    fun editBed(bedId: String, change: (Bed) -> Bed) =
+        viewModelScope.launch { repo.editBed(bedId, change) }
 
     /** One tap from the bed heading — the flag has to be cheaper than the worry. */
-    fun toggleWatch(bed: Bed) = viewModelScope.launch { repo.updateBed(bed.copy(watch = !bed.watch)) }
+    fun toggleWatch(bed: Bed) = editBed(bed.id) { it.copy(watch = !it.watch) }
 
     fun deleteBedWithUndo(bed: Bed) =
         viewModelScope.launch {

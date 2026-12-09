@@ -91,13 +91,36 @@ class BackupManager(
         }
     }
 
+    /**
+     * Thin out old snapshots without losing the ability to go back a day.
+     *
+     * This used to keep the ten most recent files, full stop. Snapshots are
+     * stamped to the second and written 1.5 s after any edit, so ten of them
+     * covered about ten edits — minutes of a shift. A mistake noticed the next
+     * morning had nothing left to recover from, which makes the whole backup
+     * a formality.
+     *
+     * Now: the last ten saves, plus the newest in each of the last 24 hours,
+     * plus the newest on each of the last 14 days. Still small (these are
+     * text files), but it can actually answer "put it back to before my
+     * shift".
+     */
     private fun rotate(dir: File) {
         val dated =
             dir
                 .listFiles { f -> f.name.startsWith("nightshift-backup-2") && f.extension == "json" }
                 ?.sortedByDescending { it.name }
                 .orEmpty()
-        dated.drop(10).forEach { it.delete() }
+        if (dated.isEmpty()) return
+
+        // Names are nightshift-backup-yyyyMMdd-HHmmss.json, so a prefix of the
+        // stamp is the hour or the day.
+        fun stampOf(file: File) = file.name.removePrefix("nightshift-backup-")
+        val keep = LinkedHashSet<File>()
+        keep += dated.take(10)
+        dated.groupBy { stampOf(it).take(11) }.values.take(24).forEach { keep += it.first() }
+        dated.groupBy { stampOf(it).take(8) }.values.take(14).forEach { keep += it.first() }
+        dated.filterNot { it in keep }.forEach { it.delete() }
     }
 
     /** Manual export to a user-chosen SAF location (Downloads, Drive folder, SD). */

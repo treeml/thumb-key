@@ -120,7 +120,10 @@ fun BoardTab(
     val doneCount = doneJobs.size + doneReviews.size
 
     var showCompleted by rememberSaveable { mutableStateOf(false) }
-    var editingBed by remember { mutableStateOf<Bed?>(null) }
+    // The ID, never the row. Holding a Bed here meant the dialog edited a
+    // snapshot taken when it opened, and wrote every one of that snapshot's
+    // fields back on each keystroke.
+    var editingBedId by rememberSaveable { mutableStateOf<String?>(null) }
     var watchOnly by rememberSaveable { mutableStateOf(false) }
     val focused = vm.focusedBed.collectAsStateValue()
     val photoOwners = vm.photoOwners.collectAsStateValue()
@@ -217,7 +220,7 @@ fun BoardTab(
                             bed = bed,
                             items = groupItems,
                             now = now,
-                            onEdit = { bed?.let { editingBed = it } },
+                            onEdit = { bed?.let { editingBedId = it.id } },
                             onToggleWatch = { bed?.let { vm.toggleWatch(it) } },
                         )
                     }
@@ -266,21 +269,28 @@ fun BoardTab(
         )
     }
 
-    editingBed?.let { bed ->
-        BedDialog(
-            bed = bed,
-            generation = generation,
-            onDismiss = { editingBed = null },
-            onSave = { vm.updateBed(it) },
-            onDelete = {
-                vm.deleteBedWithUndo(bed)
-                editingBed = null
-            },
-            onExport = {
-                vm.openPatientExport(bed.label)
-                editingBed = null
-            },
-        )
+    // Looked up live every recomposition, so the dialog always shows and edits
+    // the bed as it actually is.
+    editingBedId?.let { id ->
+        val bed = beds.firstOrNull { it.id == id }
+        if (bed == null) {
+            editingBedId = null
+        } else {
+            BedDialog(
+                bed = bed,
+                generation = generation,
+                onDismiss = { editingBedId = null },
+                onEdit = { change -> vm.editBed(id, change) },
+                onDelete = {
+                    vm.deleteBedWithUndo(bed)
+                    editingBedId = null
+                },
+                onExport = {
+                    vm.openPatientExport(bed.label)
+                    editingBedId = null
+                },
+            )
+        }
     }
 }
 
@@ -551,7 +561,7 @@ private fun BedDialog(
     bed: Bed,
     generation: Int,
     onDismiss: () -> Unit,
-    onSave: (Bed) -> Unit,
+    onEdit: ((Bed) -> Bed) -> Unit,
     onDelete: () -> Unit,
     onExport: () -> Unit,
 ) {
@@ -562,7 +572,7 @@ private fun BedDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
                 DbTextField(
                     value = bed.label,
-                    onCommit = { onSave(bed.copy(label = it)) },
+                    onCommit = { value -> onEdit { it.copy(label = value) } },
                     label = "Bed",
                     seedKey = "${bed.id}-$generation-label",
                     singleLine = true,
@@ -570,7 +580,7 @@ private fun BedDialog(
                 )
                 DbTextField(
                     value = bed.patientName,
-                    onCommit = { onSave(bed.copy(patientName = it)) },
+                    onCommit = { value -> onEdit { it.copy(patientName = value) } },
                     label = "Patient / initials",
                     seedKey = "${bed.id}-$generation-name",
                     singleLine = true,
@@ -578,7 +588,7 @@ private fun BedDialog(
                 )
                 DbTextField(
                     value = bed.mrn,
-                    onCommit = { onSave(bed.copy(mrn = it)) },
+                    onCommit = { value -> onEdit { it.copy(mrn = value) } },
                     label = "MRN",
                     seedKey = "${bed.id}-$generation-mrn",
                     singleLine = true,
