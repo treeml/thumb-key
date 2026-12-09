@@ -727,6 +727,59 @@ class MainViewModel(
             }
         }
 
+    /**
+     * A photograph turned into one task: identity filed, text kept whole.
+     *
+     * Only the short identity line goes through the capture parser. The body
+     * is written verbatim, and that is the whole point — a drug chart is full
+     * of things the parser would act on. "0800" in a dosing column would have
+     * become an alarm and had the digits cut out of the note, "40mg" a
+     * forty-minute timer. None of that is allowed to happen to text that came
+     * off a photograph rather than out of the user's thumbs.
+     */
+    fun captureScan(identityLine: String, body: String) =
+        viewModelScope.launch {
+            val shift = activeShift.value ?: return@launch
+            if (identityLine.isBlank() && body.isBlank()) return@launch
+            val parsed = parseCapture(identityLine)
+            val target =
+                if (parsed.bed.isNotBlank()) {
+                    repo.ensureBed(shift.id, parsed.bed, parsed.patient, parsed.mrn)
+                } else {
+                    captureTarget.value?.let {
+                        if (parsed.patient.isNotBlank() || parsed.mrn.isNotBlank()) {
+                            repo.ensureBed(shift.id, it.label, parsed.patient, parsed.mrn)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            if (target != null) openBedId.value = target.id
+
+            // Same rule as a typed line: an identity that could not be filed on
+            // a bed goes into the text rather than nowhere.
+            val keptPatient =
+                parsed.patient.isBlank() ||
+                    target?.patientName?.equals(parsed.patient.trim(), ignoreCase = true) == true
+            val keptMrn = parsed.mrn.isBlank() || target?.mrn?.trim() == parsed.mrn.trim()
+            val stranded =
+                buildList {
+                    if (!keptPatient) add(parsed.patient.trim())
+                    if (!keptMrn) add(parsed.mrn.trim())
+                }.filter { it.isNotBlank() }
+            val text = (stranded.joinToString(" ") + "\n" + body).trim()
+
+            val job = repo.addJob(shift.id)
+            repo.updateJob(
+                job.copy(
+                    text = text,
+                    bedId = target?.id,
+                    bed = target?.label.orEmpty(),
+                ),
+            )
+            bumpGeneration()
+        }
+
     fun openJob(job: Job) {
         screen.value = Screen.JobDetail(job.id)
     }

@@ -229,6 +229,7 @@ fun CommandCentre(
             knownBeds = beds.map { it.label },
             onJump = { vm.focusBed(it) },
             quickPhrases = phrases,
+            onScan = { line, body -> vm.captureScan(line, body) },
         )
     }
 }

@@ -56,21 +56,56 @@ private val NAME_LINE =
 private val MEANINGFUL = Regex("""[A-Za-z0-9]""")
 
 /**
- * Everything the camera could read, tidied just enough to live in a task.
+ * Pre-printed furniture on a chart: the form talking about itself.
  *
- * The capture-bar scan is the opposite of this: it throws the text away and
- * keeps only the bed, initials and MRN, because what it is filling in is one
- * short line. Photographing a medication chart is a different job — the point
- * is the drugs, doses and times, so all of it is kept, in the order it was
- * printed. Blank lines and the single stray characters that OCR makes out of
- * gridlines and tick boxes are dropped; nothing else is interpreted, because a
- * drug chart is not something to be clever with.
+ * Only things that are part of the stationery, never anything that could be
+ * a drug, a dose, an instruction or a warning.
+ */
+private val FORM_BOILERPLATE =
+    Regex(
+        """^(?:""" +
+            """page\s*\d+(?:\s*(?:of|/)\s*\d+)?|\d+\s*of\s*\d+|""" +
+            """national\s+inpatient\s+medication\s+chart|nimc|medication\s+chart|""" +
+            """prescriber(?:'?s)?(?:\s+signature)?|print\s+name|signature|sign(?:ed)?|""" +
+            """pharmacy(?:\s+use(?:\s+only)?)?|affix\s+(?:patient\s+)?label|""" +
+            """do\s+not\s+write\s+below.*|continued\s+overleaf|see\s+overleaf|""" +
+            """tick\s+if.*|office\s+use.*|hospital|health\s+service""" +
+            """)[\s:.-]*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+/** A bare column heading with nothing under it on the same line. */
+private val COLUMN_HEADING =
+    Regex(
+        """^(?:date|time|dose|route|freq(?:uency)?|given|initials?|year|month|day|""" +
+            """start|stop|qty|no\.?|item)[\s:.-]*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+/**
+ * Everything the camera could read that is worth keeping, in printed order.
+ *
+ * The capture-bar scan used to throw all of this away and keep only the bed,
+ * initials and MRN — so photographing a drug chart and getting "No bed, name
+ * or MRN found" meant the whole photograph had been read and then discarded.
+ *
+ * What is dropped is only ever the form talking about itself: page numbers,
+ * "Prescriber signature", "Pharmacy use only", bare column headings, and the
+ * single stray characters OCR makes out of gridlines and tick boxes. No line
+ * that could be a drug, a dose, a route, a frequency, an allergy or an
+ * instruction is removed, because a chart is not something to be clever with
+ * and a dropped line is worse than an untidy one.
  */
 fun scanToTaskText(raw: String): String =
     raw
         .lines()
-        .map { it.trim() }
-        .filter { it.length >= 2 && MEANINGFUL.containsMatchIn(it) }
+        .map { it.trim().trim('|', '*', '_').trim() }
+        .filter { line ->
+            line.length >= 2 &&
+                MEANINGFUL.containsMatchIn(line) &&
+                !FORM_BOILERPLATE.matches(line) &&
+                !COLUMN_HEADING.matches(line)
+        }
         .joinToString("\n")
         .trim()
 

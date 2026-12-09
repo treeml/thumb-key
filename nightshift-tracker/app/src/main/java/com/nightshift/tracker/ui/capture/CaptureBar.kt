@@ -85,6 +85,8 @@ fun CaptureBar(
     onJump: (String) -> Unit = {},
     /** The user's own most-written phrases, offered while the box is empty. */
     quickPhrases: List<String> = emptyList(),
+    /** A photographed page: the identity line, and everything else it said. */
+    onScan: (String, String) -> Unit = { _, _ -> },
 ) {
     var raw by remember { mutableStateOf("") }
     val parsed = remember(raw) { parseCapture(raw) }
@@ -132,11 +134,25 @@ fun CaptureBar(
                     // thing this app could hold, and it is not worth keeping.
                     runCatching { file.delete() }
                     val line = scanToCaptureLine(text)
-                    if (line.isBlank()) {
-                        Toast.makeText(context, "No bed, name or MRN found", Toast.LENGTH_SHORT).show()
-                    } else {
-                        raw = line + raw
-                        runCatching { focusRequester.requestFocus() }
+                    val body = scanToTaskText(text)
+                    when {
+                        // A page with real content on it becomes a task of its
+                        // own, body and all. This used to keep the bed and the
+                        // MRN and bin everything else, so photographing a drug
+                        // chart read the whole page and then threw it away.
+                        body.isNotBlank() -> {
+                            onScan(line, body)
+                            Toast.makeText(context, "Scanned into a new task", Toast.LENGTH_SHORT).show()
+                        }
+                        // Only an identity found — a wristband or a label. That
+                        // belongs in the box, in front of whatever is being
+                        // typed, exactly as before.
+                        line.isNotBlank() -> {
+                            raw = line + raw
+                            runCatching { focusRequester.requestFocus() }
+                        }
+                        else ->
+                            Toast.makeText(context, "Couldn't read any text", Toast.LENGTH_SHORT).show()
                     }
                 },
                 onError = { message ->
