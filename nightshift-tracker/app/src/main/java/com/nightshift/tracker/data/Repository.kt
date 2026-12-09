@@ -32,13 +32,15 @@ class Repository(
         return result
     }
 
-    suspend fun startShift(label: String): Shift =
+    suspend fun startShift(label: String, pod: Pod? = null): Shift =
         commit {
             val shift =
                 Shift(
                     id = UUID.randomUUID().toString(),
                     label = label,
                     startedAt = System.currentTimeMillis(),
+                    pod = pod?.name.orEmpty(),
+                    teams = pod?.teams.orEmpty().joinToString("\n"),
                 )
             shiftDao.upsert(shift)
             shift
@@ -216,6 +218,83 @@ class Repository(
         }
 
     suspend fun updateJob(job: Job) = commit { jobDao.update(job) }
+
+    // ---- Pods and teams ----
+
+    /** Set or change the pod of a shift already under way, against the live row. */
+    suspend fun setShiftPod(shiftId: String, pod: Pod?) =
+        commit {
+            val current = shiftDao.byId(shiftId)
+            if (current != null) {
+                shiftDao.upsert(
+                    current.copy(
+                        pod = pod?.name.orEmpty(),
+                        teams = pod?.teams.orEmpty().joinToString("\n"),
+                    ),
+                )
+            }
+        }
+
+    /** "b56", "Bed 56" and "56" are the same bed when matching by label. */
+    private fun bedKey(label: String): String {
+        val trimmed = label.trim().lowercase().removePrefix("bed").trim()
+        return if (trimmed.length > 1 && trimmed[0] == 'b' && trimmed[1].isDigit()) trimmed.drop(1) else trimmed
+    }
+
+    /**
+     * The team a bed's patient is under, if anything on that bed says so.
+     *
+     * A patient belongs to one team, so the newest job or review on the bed
+     * that names a team answers for the bed.
+     */
+    suspend fun teamForBed(shiftId: String, bed: String): String {
+        val key = bedKey(bed)
+        if (key.isEmpty()) return ""
+        val fromJobs =
+            jobDao.forShiftOnce(shiftId)
+                .filter { it.team.isNotBlank() && bedKey(it.bed) == key }
+                .map { it.createdAt to it.team }
+        val fromReviews =
+            reviewDao.forShiftOnce(shiftId)
+                .filter { it.team.isNotBlank() && bedKey(it.bed) == key }
+                .map { it.createdAt to it.team }
+        return (fromJobs + fromReviews).maxByOrNull { it.first }?.second.orEmpty()
+    }
+
+    /**
+     * Everything else on the same bed that has no team yet takes this one.
+     *
+     * Blanks only. A team somebody chose is never overwritten by a team chosen
+     * for a different item, and clearing a team clears that one item alone.
+     */
+    private suspend fun fillTeam(shiftId: String, bed: String, team: String) {
+        val key = bedKey(bed)
+        if (key.isEmpty() || team.isBlank()) return
+        jobDao.forShiftOnce(shiftId)
+            .filter { it.team.isBlank() && bedKey(it.bed) == key }
+            .forEach { jobDao.update(it.copy(team = team)) }
+        reviewDao.forShiftOnce(shiftId)
+            .filter { it.team.isBlank() && bedKey(it.bed) == key }
+            .forEach { reviewDao.upsert(it.copy(team = team)) }
+    }
+
+    suspend fun setJobTeam(jobId: String, team: String) =
+        commit {
+            val current = jobDao.byId(jobId)
+            if (current != null) {
+                jobDao.update(current.copy(team = team))
+                fillTeam(current.shiftId, current.bed, team)
+            }
+        }
+
+    suspend fun setReviewTeam(shiftId: String, reviewId: String, team: String) =
+        commit {
+            val current = reviewDao.forShiftOnce(shiftId).firstOrNull { it.id == reviewId }
+            if (current != null) {
+                reviewDao.upsert(current.copy(team = team))
+                fillTeam(shiftId, current.bed, team)
+            }
+        }
 
     /**
      * Add text to the end of a task, against the row as it is right now.

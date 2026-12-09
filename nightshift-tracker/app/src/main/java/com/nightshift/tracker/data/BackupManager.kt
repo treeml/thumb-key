@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.InstanceCreator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -30,7 +31,38 @@ class BackupManager(
     private val db: AppDatabase,
     private val scope: CoroutineScope,
 ) {
-    private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
+    /**
+     * Every record type is built through its real constructor before the JSON
+     * is poured into it.
+     *
+     * Left to itself Gson allocates these without running a constructor, so a
+     * field the file does not mention is not given its default — it is left
+     * null, in a column that does not allow null, and the restore fails. Every
+     * backup written before a column existed lacks that column, so each new
+     * field would otherwise have made all earlier backups unrestorable.
+     * Starting from a constructed instance means a missing field simply keeps
+     * its default.
+     */
+    private val gson: Gson =
+        GsonBuilder()
+            .setPrettyPrinting()
+            .registerTypeAdapter(Shift::class.java, InstanceCreator<Shift> { Shift(id = "", label = "", startedAt = 0L) })
+            .registerTypeAdapter(Bed::class.java, InstanceCreator<Bed> { Bed(id = "", shiftId = "", label = "", createdAt = 0L) })
+            .registerTypeAdapter(Job::class.java, InstanceCreator<Job> { Job(id = "", shiftId = "", createdAt = 0L) })
+            .registerTypeAdapter(Review::class.java, InstanceCreator<Review> { Review(id = "", shiftId = "", createdAt = 0L) })
+            .registerTypeAdapter(
+                WardRound::class.java,
+                InstanceCreator<WardRound> { WardRound(id = "", shiftId = "", createdAt = 0L) },
+            ).registerTypeAdapter(
+                ProcedureLog::class.java,
+                InstanceCreator<ProcedureLog> { ProcedureLog(id = "", name = "", performedAt = 0L) },
+            ).registerTypeAdapter(
+                LearningItem::class.java,
+                InstanceCreator<LearningItem> { LearningItem(id = "", question = "", createdAt = 0L) },
+            ).registerTypeAdapter(
+                Photo::class.java,
+                InstanceCreator<Photo> { Photo(id = "", ownerId = "", fileName = "", createdAt = 0L) },
+            ).create()
     private val kick = Channel<Unit>(Channel.CONFLATED)
     private val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
 

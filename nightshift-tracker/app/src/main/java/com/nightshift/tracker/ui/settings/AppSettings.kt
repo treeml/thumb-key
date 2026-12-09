@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nightshift.tracker.data.Pod
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -50,6 +51,63 @@ object AppSettings {
         groupJobsByBed.value = p.getBoolean(KEY_GROUP_BED, false)
         onDeviceVoice.value = p.getBoolean(KEY_ONDEVICE_VOICE, true)
         expandRows.value = p.getBoolean(KEY_EXPAND_ROWS, false)
+        // Nothing saved yet means the built-in pod; a saved list replaces it.
+        p.getString(KEY_PODS, null)?.let { stored ->
+            decodePods(stored).takeIf { it.isNotEmpty() }?.let { pods.value = it }
+        }
+        lastPod.value = p.getString(KEY_LAST_POD, "").orEmpty()
+    }
+
+    // ---- Pods ----
+    //
+    // A pod is a name and its teams. They are settings rather than records:
+    // a shift copies its pod's teams onto itself when it starts, so the shift
+    // and its backup never depend on this list still holding the pod.
+
+    private const val KEY_PODS = "pods"
+    private const val KEY_LAST_POD = "last_pod"
+
+    private val DEFAULT_PODS =
+        listOf(Pod("Surg pod 1", listOf("Trauma", "ASU", "Urology", "Gen Surg")))
+
+    val pods = MutableStateFlow(DEFAULT_PODS)
+
+    /** The pod picked for the previous shift, offered again for the next. */
+    val lastPod = MutableStateFlow("")
+
+    /** One pod per line: the name, a tab, then the teams separated by commas. */
+    private fun encodePods(list: List<Pod>): String =
+        list.joinToString("\n") { it.name + "\t" + it.teams.joinToString(",") }
+
+    private fun decodePods(stored: String): List<Pod> =
+        stored.lines().mapNotNull { line ->
+            val name = line.substringBefore('\t').trim()
+            val teams = line.substringAfter('\t', "").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (name.isEmpty() || teams.isEmpty()) null else Pod(name, teams)
+        }
+
+    /** Tabs, commas and line breaks are the separators, so they cannot be in a name. */
+    private fun cleanName(text: String): String = text.replace(Regex("""[\t\n\r,]+"""), " ").trim()
+
+    /**
+     * Adds a pod, or replaces the one already carrying that name — which is
+     * also how a pod is corrected. Returns the pod as stored, or null when
+     * there was no name or no team to store.
+     */
+    fun savePod(context: Context, name: String, teams: List<String>): Pod? {
+        val pod = Pod(cleanName(name), teams.map { cleanName(it) }.filter { it.isNotEmpty() }.distinct())
+        if (pod.name.isEmpty() || pod.teams.isEmpty()) return null
+        val updated = pods.value.filterNot { it.name.equals(pod.name, ignoreCase = true) } + pod
+        pods.value = updated
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PODS, encodePods(updated))
+            .apply()
+        return pod
+    }
+
+    fun setLastPod(context: Context, name: String) {
+        lastPod.value = name
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_LAST_POD, name).apply()
     }
 
     // ---- Drafts ----

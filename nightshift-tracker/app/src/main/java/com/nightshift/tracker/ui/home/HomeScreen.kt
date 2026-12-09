@@ -42,6 +42,9 @@ import com.nightshift.tracker.ui.Screen
 import com.nightshift.tracker.ui.archive.rememberArchiveSearch
 import com.nightshift.tracker.ui.components.ArmedDeleteButton
 import com.nightshift.tracker.ui.jobs.collectAsStateValue
+import com.nightshift.tracker.ui.pods.PodPicker
+import com.nightshift.tracker.ui.settings.AppSettings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nightshift.tracker.ui.theme.Accent
 import com.nightshift.tracker.ui.theme.Ink
 import com.nightshift.tracker.ui.theme.Outline
@@ -100,6 +103,12 @@ fun HomeScreen(vm: MainViewModel) {
                 ) { vm.screen.value = Screen.ActiveShift }
             } else {
                 var label by remember { mutableStateOf(defaultShiftLabel()) }
+                // The pod picked last time is offered again; null here means
+                // "not touched yet", which is different from choosing No pod.
+                val pods by AppSettings.pods.collectAsStateWithLifecycle()
+                val lastPod by AppSettings.lastPod.collectAsStateWithLifecycle()
+                var podName by rememberSaveable { mutableStateOf<String?>(null) }
+                val chosenPod = pods.firstOrNull { it.name == (podName ?: lastPod) }
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -116,8 +125,9 @@ fun HomeScreen(vm: MainViewModel) {
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    PodPicker(selected = chosenPod, onSelect = { podName = it?.name.orEmpty() })
                     BigButton(title = "Start new shift", subtitle = null, accent = true) {
-                        vm.startShift(label.ifBlank { defaultShiftLabel() })
+                        vm.startShift(label.ifBlank { defaultShiftLabel() }, chosenPod)
                     }
                 }
             }

@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LearningItem::class,
         Photo::class,
     ],
-    version = 11,
+    version = 12,
     // Off deliberately: KSP args are global rather than per-flavor, so two
     // flavors exporting schemas in one build race on the same file. Room still
     // validates the hand-written migrations against the entities at runtime.
@@ -176,6 +176,18 @@ abstract class AppDatabase : RoomDatabase() {
                 }
             }
 
+        // v12: a shift records its pod and teams; jobs and reviews record their
+        // team. Additive, same shape as every column added before it.
+        private val MIGRATION_11_12 =
+            object : Migration(11, 12) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE shifts ADD COLUMN pod TEXT NOT NULL DEFAULT ''")
+                    db.execSQL("ALTER TABLE shifts ADD COLUMN teams TEXT NOT NULL DEFAULT ''")
+                    db.execSQL("ALTER TABLE jobs ADD COLUMN team TEXT NOT NULL DEFAULT ''")
+                    db.execSQL("ALTER TABLE reviews ADD COLUMN team TEXT NOT NULL DEFAULT ''")
+                }
+            }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room
@@ -197,6 +209,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
+                        MIGRATION_11_12,
                     )
                     // No destructive fallback — an app update must never wipe data.
                     .build()

@@ -53,6 +53,9 @@ import com.nightshift.tracker.ui.design.SectionLabel
 import com.nightshift.tracker.ui.design.Space
 import com.nightshift.tracker.ui.design.dueColor
 import com.nightshift.tracker.ui.design.dueText
+import com.nightshift.tracker.ui.pods.TeamSection
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.nightshift.tracker.ui.reviews.GuidancePanel
 import com.nightshift.tracker.ui.reviews.suggestTemplates
 import com.nightshift.tracker.ui.theme.Accent
@@ -179,6 +182,13 @@ fun JobDetailScreen(
                 .padding(horizontal = Space.lg),
             verticalArrangement = Arrangement.spacedBy(Space.md),
         ) {
+            // The fields scroll only if there are more of them than screen;
+            // Close and Delete below stay put either way. Without this, one
+            // more row on a small phone pushed the buttons off the bottom.
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Space.md),
+            ) {
             DbTextField(
                 value = job.text,
                 onCommit = { vm.updateJob(job.copy(text = it)) },
@@ -251,6 +261,8 @@ fun JobDetailScreen(
                 }
             }
 
+            TeamSection(vm = vm, selected = job.team, onSelect = { vm.setJobTeam(job.id, it) })
+
             SectionLabel("PRIORITY")
             PriorityPicker(selected = job.priority, onSelect = { vm.updateJob(job.copy(priority = it)) })
 
@@ -303,7 +315,7 @@ fun JobDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(Modifier.weight(1f))
+            }
 
             // No Done button here, on purpose. It used to sit exactly where a
             // thumb lands to close the screen, so finishing a job you were only

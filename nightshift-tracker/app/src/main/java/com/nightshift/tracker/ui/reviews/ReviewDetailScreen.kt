@@ -61,6 +61,7 @@ import com.nightshift.tracker.ui.design.dueText
 import com.nightshift.tracker.ui.design.isOverdue
 import com.nightshift.tracker.ui.jobs.collectAsStateValue
 import com.nightshift.tracker.ui.photos.PhotoStrip
+import com.nightshift.tracker.ui.pods.TeamSection
 import com.nightshift.tracker.ui.theme.Ink
 import com.nightshift.tracker.ui.theme.RoutineGreen
 import com.nightshift.tracker.ui.theme.SoonYellow
@@ -170,6 +171,7 @@ fun ReviewDetailScreen(
                     modifier = Modifier.width(110.dp),
                 )
             }
+            TeamSection(vm = vm, selected = review.team, onSelect = { vm.setReviewTeam(review, it) })
             DbTextField(
                 value = review.reason,
                 onCommit = { vm.updateReview(review.copy(reason = it)) },

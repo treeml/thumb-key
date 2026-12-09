@@ -15,6 +15,7 @@ import com.nightshift.tracker.data.Bed
 import com.nightshift.tracker.data.Job
 import com.nightshift.tracker.data.LearningItem
 import com.nightshift.tracker.data.Photo
+import com.nightshift.tracker.data.Pod
 import com.nightshift.tracker.data.ProcedureLog
 import com.nightshift.tracker.data.Review
 import com.nightshift.tracker.data.Shift
@@ -141,11 +142,37 @@ class MainViewModel(
                 if (shift == null) flowOf(emptyList()) else repo.wardRoundDao.forShift(shift.id)
             }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun startShift(label: String) =
+    fun startShift(label: String, pod: Pod? = null) =
         viewModelScope.launch {
             focusedBed.value = null
-            repo.startShift(label)
+            repo.startShift(label, pod)
+            AppSettings.setLastPod(getApplication(), pod?.name.orEmpty())
             screen.value = Screen.ActiveShift
+        }
+
+    /** Set or change the pod of the shift under way. */
+    fun setShiftPod(pod: Pod?) =
+        viewModelScope.launch {
+            activeShift.value?.let { repo.setShiftPod(it.id, pod) }
+            AppSettings.setLastPod(getApplication(), pod?.name.orEmpty())
+        }
+
+    fun setJobTeam(jobId: String, team: String) = viewModelScope.launch { repo.setJobTeam(jobId, team) }
+
+    fun setReviewTeam(review: Review, team: String) =
+        viewModelScope.launch { repo.setReviewTeam(review.shiftId, review.id, team) }
+
+    /**
+     * A new job on a bed takes that bed's team.
+     *
+     * A patient is under one team, so once anything on the bed has been given
+     * a team, the next job written for that bed should not need telling again.
+     */
+    private suspend fun withTeam(job: Job): Job =
+        if (job.team.isNotBlank() || job.bed.isBlank()) {
+            job
+        } else {
+            job.copy(team = repo.teamForBed(job.shiftId, job.bed))
         }
 
     fun archiveActiveShift() =
@@ -606,11 +633,13 @@ class MainViewModel(
                 if (target != null) openBedId.value = target.id
                 val job = repo.addJob(shift.id)
                 val detailed =
-                    job.copy(
-                        text = text,
-                        bedId = target?.id,
-                        bed = target?.label.orEmpty(),
-                        priority = priority,
+                    withTeam(
+                        job.copy(
+                            text = text,
+                            bedId = target?.id,
+                            bed = target?.label.orEmpty(),
+                            priority = priority,
+                        ),
                     )
                 repo.updateJob(detailed)
                 if (due != null) repo.setJobTimer(detailed, due)
@@ -810,11 +839,13 @@ class MainViewModel(
 
                 val job = repo.addJob(shift.id)
                 val withDetail =
-                    job.copy(
-                        text = text,
-                        bedId = target?.id,
-                        bed = target?.label.orEmpty(),
-                        priority = parsed.priority,
+                    withTeam(
+                        job.copy(
+                            text = text,
+                            bedId = target?.id,
+                            bed = target?.label.orEmpty(),
+                            priority = parsed.priority,
+                        ),
                     )
                 repo.updateJob(withDetail)
                 // A clock time ("at 0400") and a countdown ("30m") are the same
@@ -870,10 +901,12 @@ class MainViewModel(
 
             val job = repo.addJob(shift.id)
             repo.updateJob(
-                job.copy(
-                    text = text,
-                    bedId = target?.id,
-                    bed = target?.label.orEmpty(),
+                withTeam(
+                    job.copy(
+                        text = text,
+                        bedId = target?.id,
+                        bed = target?.label.orEmpty(),
+                    ),
                 ),
             )
             bumpGeneration()

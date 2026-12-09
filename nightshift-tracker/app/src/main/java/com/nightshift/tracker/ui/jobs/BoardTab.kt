@@ -377,6 +377,9 @@ private fun BedHeader(
                 maxLines = 1,
             )
         }
+        // Whose patient this is, where any of their items says so.
+        val team = items.map { it.team.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("/")
+        if (team.isNotEmpty()) NsChip(team, Accent)
         Box(Modifier.weight(1f))
         when {
             overdue > 0 -> NsChip("$overdue overdue", UrgentRed, strong = true)

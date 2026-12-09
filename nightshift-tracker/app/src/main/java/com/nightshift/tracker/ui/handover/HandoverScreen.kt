@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import com.nightshift.tracker.data.teamList
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -172,6 +174,44 @@ fun HandoverScreen(vm: MainViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 14,
             )
+
+            // One team's part, ready to paste into that team's chat. Lifted out
+            // of the text as it stands, so hand edits come with it.
+            val podTeams = shift?.teamList().orEmpty()
+            if (podTeams.isNotEmpty()) {
+                val sections =
+                    (podTeams + NO_TEAM).mapNotNull { team ->
+                        handoverSection(text, team)?.let { team to it }
+                    }
+                if (sections.isEmpty()) {
+                    Text(
+                        "Regenerate (top right) to sort this handover by team.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                } else {
+                    Text(
+                        "COPY ONE TEAM",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        sections.forEach { (team, section) ->
+                            NsAction(
+                                label = team,
+                                onClick = {
+                                    copyToClipboard(context, "Handover — $team", section)
+                                    vm.noteCopied()
+                                },
+                                icon = Icons.Filled.ContentCopy,
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) {

@@ -18,6 +18,25 @@ data class Shift(
     val lastBreakAt: Long? = null,
     /** Free-text "watch out for" carried into the handover. */
     val handoverNote: String = "",
+    /** The pod this shift covers, e.g. "Surg pod 1". Blank when none was picked. */
+    val pod: String = "",
+    /**
+     * The pod's teams, one per line, copied onto the shift when it starts.
+     *
+     * Copied rather than looked up, so a shift keeps the teams it was worked
+     * under even if the pod is edited or removed afterwards, and so they travel
+     * in the backup with everything else.
+     */
+    val teams: String = "",
+)
+
+/** The teams this shift covers, in the order the pod lists them. */
+fun Shift.teamList(): List<String> = teams.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** A named group of teams covered together on a shift. */
+data class Pod(
+    val name: String,
+    val teams: List<String>,
 )
 
 /**
@@ -83,6 +102,8 @@ data class Job(
      * answers "does the next person need to know".
      */
     val handover: Boolean = false,
+    /** Which of the shift's teams this belongs to. Blank = not assigned. */
+    val team: String = "",
 )
 
 @Entity(
@@ -129,6 +150,8 @@ data class Review(
      * should improve every review already started from it.
      */
     val templateKey: String = "",
+    /** Which of the shift's teams this belongs to. Blank = not assigned. */
+    val team: String = "",
     val createdAt: Long,
 )
 
