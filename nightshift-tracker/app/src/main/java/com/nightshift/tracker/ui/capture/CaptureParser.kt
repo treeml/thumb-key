@@ -203,8 +203,26 @@ private fun peelIdentity(raw: String): Identity {
 
 private val BED_WORD = Regex("""\bbed\s*(\d{1,3}[a-dA-D]?)\b""", RegexOption.IGNORE_CASE)
 private val BANG_PRIORITY = Regex("""(?:^|\s)!([123])\b""")
-private val MINUTES = Regex("""\b(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b""", RegexOption.IGNORE_CASE)
-private val HOURS = Regex("""\b(\d{1,2})(?:\.(\d))?\s*(?:h|hr|hrs|hour|hours)\b""", RegexOption.IGNORE_CASE)
+
+/**
+ * A duration is only a timer if it points forwards.
+ *
+ * "review in 30 mins" is a countdown. "seen 2 hours ago" is a fact about the
+ * past — and it used to be read as a timer, which deleted the words out of the
+ * task AND set an alarm for two hours' time. Both halves were wrong. A trailing
+ * "ago" is the one reliable marker that a duration is looking backwards, so it
+ * disqualifies the match and the words stay in the note where they were typed.
+ */
+private const val NOT_AGO = """(?!\s+ago\b)"""
+
+private val MINUTES =
+    Regex("""\b(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b$NOT_AGO""", RegexOption.IGNORE_CASE)
+
+private val HOURS =
+    Regex(
+        """\b(\d{1,2})(?:\.(\d))?\s*(?:h|hr|hrs|hour|hours)\b$NOT_AGO""",
+        RegexOption.IGNORE_CASE,
+    )
 private val URGENT_WORDS = Regex("""\b(urgent|urgently|asap|now|stat)\b""", RegexOption.IGNORE_CASE)
 private val ROUTINE_WORDS = Regex("""\b(routine|later|whenever|non[- ]urgent)\b""", RegexOption.IGNORE_CASE)
 private val FILLER = Regex("""\b(in|at|for)\s*$""", RegexOption.IGNORE_CASE)
