@@ -124,6 +124,9 @@ private val INITIALS_TOKEN = Regex("""^[A-Za-z]{2,3}$""")
  * this, "b12 CT chest" files the patient as "CT" — and the ones that matter
  * are exactly the ones a tired person types most.
  */
+/** Words that introduce a record number rather than being one. */
+private val MRN_WORD = Regex("""^(?:mrn|urn|ur|nhi|hrn)$""", RegexOption.IGNORE_CASE)
+
 private val NOT_INITIALS =
     setOf(
         "ct", "mri", "us", "cxr", "abg", "vbg", "ecg", "egc", "fbc", "uec", "lft", "crp",
@@ -131,6 +134,8 @@ private val NOT_INITIALS =
         "cbi", "ivc", "pca", "nbm", "dvt", "pe", "af", "met", "icu", "ed", "ot", "gcs",
         "cvc", "tta", "obs", "uo", "hb", "wcc", "egf", "mg", "ml", "mcg", "iu", "bd", "tds",
         "qid", "prn", "hrs", "min", "am", "pm", "kg", "cm", "mm",
+        // record-number labels: these introduce an identifier, they are not one
+        "mrn", "urn", "ur", "nhi", "hrn", "pt", "pts", "dob",
         // ordinary words that are the right length to be mistaken for initials
         "do", "go", "get", "see", "add", "ask", "put", "for", "and", "the", "new", "not",
         "but", "out", "off", "per", "via", "day", "why", "how", "who", "re", "up", "at",
@@ -173,6 +178,19 @@ private fun peelIdentity(raw: String): Identity {
         if (LOC_SHORT.matches(token) && token.any { it.isDigit() }) {
             bedParts += normaliseBed(token)
             i += 1
+            continue
+        }
+        // "mrn 122345" — the label in front of the number.
+        //
+        // Without this, "mrn" was three letters followed by an MRN, which is
+        // exactly the shape of initials followed by an MRN, so the patient's
+        // name was set to the word "MRN" and the label was eaten as a name.
+        if (MRN_WORD.matches(token) &&
+            mrn.isEmpty() &&
+            MRN_TOKEN.matches(tokens.getOrNull(i + 1)?.trim('.', ',', ':', ';', '-').orEmpty())
+        ) {
+            mrn = tokens[i + 1].trim('.', ',', ':', ';', '-')
+            i += 2
             continue
         }
         if (mrn.isEmpty() && MRN_TOKEN.matches(token)) {

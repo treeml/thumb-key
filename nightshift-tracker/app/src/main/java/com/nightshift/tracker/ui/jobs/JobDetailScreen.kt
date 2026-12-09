@@ -79,6 +79,7 @@ fun JobDetailScreen(
     generation: Int,
 ) {
     val jobs = vm.jobs.collectAsStateValue()
+    val beds = vm.beds.collectAsStateValue()
     val job = jobs.firstOrNull { it.id == jobId }
     var showDuePicker by remember { mutableStateOf(false) }
     var showHelp by rememberSaveable(jobId) { mutableStateOf(false) }
@@ -209,6 +210,45 @@ fun JobDetailScreen(
                     tone = if (job.status == 1) MaterialTheme.colorScheme.primary else null,
                     filled = job.status == 1,
                 )
+            }
+
+            // Who this bed is, on the screen you actually open.
+            //
+            // The capture bar lifts "MB 122484" off the front of a line and
+            // files it on the bed, which is right — it belongs to the patient,
+            // not to one task, and it should not have to be retyped into every
+            // job for them. But this screen had nowhere to show it, so opening
+            // the task you had just written showed your words with the number
+            // gone from them and nothing anywhere else on the screen. It read
+            // as the app eating the MRN every single time.
+            //
+            // Edits here go through editBed, which writes one field against the
+            // row as it is now, so nothing on this screen can carry a stale
+            // copy of the rest of the bed back over it.
+            val bed =
+                remember(beds, job.bedId, job.bed) {
+                    beds.firstOrNull { it.id == job.bedId }
+                        ?: beds.firstOrNull { it.label.equals(job.bed.trim(), ignoreCase = true) }
+                }
+            if (bed != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    DbTextField(
+                        value = bed.patientName,
+                        onCommit = { entered -> vm.editBed(bed.id) { it.copy(patientName = entered) } },
+                        label = "Patient",
+                        seedKey = "${bed.id}-$generation-name",
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DbTextField(
+                        value = bed.mrn,
+                        onCommit = { entered -> vm.editBed(bed.id) { it.copy(mrn = entered) } },
+                        label = "MRN",
+                        seedKey = "${bed.id}-$generation-mrn",
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             SectionLabel("PRIORITY")
