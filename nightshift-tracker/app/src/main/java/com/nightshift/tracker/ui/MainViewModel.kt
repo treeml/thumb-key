@@ -21,6 +21,7 @@ import com.nightshift.tracker.data.Shift
 import com.nightshift.tracker.data.ShiftSnapshot
 import com.nightshift.tracker.data.WardRound
 import com.nightshift.tracker.ui.capture.parseCapture
+import com.nightshift.tracker.ui.settings.AppSettings
 import com.nightshift.tracker.ui.handover.buildHandover
 import com.nightshift.tracker.ui.reviews.ReviewTemplate
 import com.nightshift.tracker.ui.shift.buildPatientExport
@@ -147,6 +148,13 @@ class MainViewModel(
         viewModelScope.launch {
             focusedBed.value = null
             activeShift.value?.let { repo.archiveShift(it) }
+            // The handover draft belongs to the shift that is now over. It is
+            // stamped with that shift's id so it could not have surfaced in the
+            // next one anyway, but nothing is served by keeping it on disk.
+            AppSettings.clearDraft(getApplication(), DRAFT_HANDOVER)
+            handoverText.value = ""
+            handoverBuiltFor = null
+            preTidyText.value = null
             screen.value = Screen.Home
         }
 
@@ -264,6 +272,34 @@ class MainViewModel(
     /** Set when text came back from the model; cleared once the user ticks it off. */
     val batchNeedsReview = MutableStateFlow(false)
 
+    /**
+     * The text as it was before the last thing that replaced all of it — an AI
+     * tidy, or a handover rebuild.
+     *
+     * Tidying used to overwrite the user's own wording with the model's and
+     * leave no way back, which meant one tap could cost a note they had
+     * written by hand. Null when there is nothing to go back to.
+     */
+    val preTidyText = MutableStateFlow<String?>(null)
+
+    fun undoBatchTidy() {
+        preTidyText.value?.let {
+            batchText.value = it
+            preTidyText.value = null
+            batchNeedsReview.value = false
+            aiState.value = AiState.Idle
+        }
+    }
+
+    fun undoHandoverTidy() {
+        preTidyText.value?.let {
+            editHandoverText(it)
+            preTidyText.value = null
+            batchNeedsReview.value = false
+            aiState.value = AiState.Idle
+        }
+    }
+
     fun toggleRoundSelected(id: String) {
         selectedRoundIds.value =
             selectedRoundIds.value.let { if (id in it) it - id else it + id }
@@ -295,9 +331,15 @@ class MainViewModel(
         batchSubject.value = subject
         aiState.value = AiState.Idle
         batchNeedsReview.value = false
+        preTidyText.value = null
         screen.value = Screen.BatchNotes
     }
 
+    /**
+     * The note screen is regenerated from the selected rounds every time it is
+     * opened, so unlike the handover there is nothing here that only exists as
+     * typed text — which is why this one is not written to disk.
+     */
     fun editBatchText(text: String) {
         batchText.value = text
     }
@@ -335,8 +377,10 @@ class MainViewModel(
         viewModelScope.launch {
             if (batchText.value.isBlank()) return@launch
             aiState.value = AiState.Running
+            val before = batchText.value
             runTidy(batchText.value).fold(
                 onSuccess = {
+                    preTidyText.value = before
                     batchText.value = it
                     batchNeedsReview.value = true
                     aiState.value = AiState.Done
@@ -349,9 +393,11 @@ class MainViewModel(
         viewModelScope.launch {
             if (handoverText.value.isBlank()) return@launch
             aiState.value = AiState.Running
+            val before = handoverText.value
             runTidy(handoverText.value).fold(
                 onSuccess = {
-                    handoverText.value = it
+                    preTidyText.value = before
+                    editHandoverText(it)
                     batchNeedsReview.value = true
                     aiState.value = AiState.Done
                 },
@@ -691,6 +737,9 @@ class MainViewModel(
 
     val handoverText = MutableStateFlow("")
 
+    /** The shift the handover was generated for, so reopening does not rebuild it. */
+    private var handoverBuiltFor: String? = null
+
     /**
      * Everything on this shift as one shareable document. Organised by patient,
      * reviews as SOAP, so it can be handed to a scribe, an inbox or a file
@@ -713,19 +762,39 @@ class MainViewModel(
         )
     }
 
+    /**
+     * Built once per shift, then it is the user's document.
+     *
+     * This used to regenerate on every open, from all three entry points, so
+     * editing the handover by hand and then coming back to it — which is the
+     * normal way anyone uses a handover — silently replaced every edit with a
+     * fresh generated copy. The Regenerate button is there for when a rebuild
+     * is actually wanted.
+     */
     fun openHandover() {
         val shift = activeShift.value ?: return
-        handoverText.value = buildHandover(shift, jobs.value, reviews.value, rounds.value)
+        if (handoverBuiltFor != shift.id || handoverText.value.isBlank()) {
+            // A draft saved for THIS shift wins over a fresh build: it is the
+            // user's words, and it is the only copy of them.
+            handoverText.value =
+                AppSettings.loadDraft(getApplication(), DRAFT_HANDOVER, shift.id)
+                    ?: buildHandover(shift, jobs.value, reviews.value, rounds.value)
+            handoverBuiltFor = shift.id
+        }
         screen.value = Screen.Handover
     }
 
     fun editHandoverText(text: String) {
         handoverText.value = text
+        activeShift.value?.let { AppSettings.saveDraft(getApplication(), DRAFT_HANDOVER, it.id, text) }
     }
 
     fun regenerateHandover() {
         val shift = activeShift.value ?: return
+        preTidyText.value = handoverText.value.takeIf { it.isNotBlank() }
         handoverText.value = buildHandover(shift, jobs.value, reviews.value, rounds.value)
+        handoverBuiltFor = shift.id
+        AppSettings.saveDraft(getApplication(), DRAFT_HANDOVER, shift.id, handoverText.value)
     }
 
     fun setHandoverNote(note: String) =
@@ -785,9 +854,24 @@ class MainViewModel(
     val learning: StateFlow<List<LearningItem>> =
         repo.learningDao.all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /**
+     * A half-typed "look up later" question.
+     *
+     * It used to live inside the dialog, so tapping outside the dialog — or
+     * pressing back, at 4am, with the question half written — discarded it
+     * with no warning and no way back. Held out here it survives the dialog
+     * closing, and reopening picks up where it left off.
+     */
+    val questionDraft = MutableStateFlow("")
+
+    fun setQuestionDraft(text: String) {
+        questionDraft.value = text
+    }
+
     fun addQuestion(question: String, context: String = "") =
         viewModelScope.launch {
             if (question.isBlank()) return@launch
+            questionDraft.value = ""
             repo.addLearning(question.trim(), context, activeShift.value?.id)
             snackbarHostState.showSnackbar("Saved to look up later", duration = SnackbarDuration.Short)
         }
@@ -904,6 +988,9 @@ class MainViewModel(
         }
     }
 }
+
+/** Key for the hand-written handover draft kept on disk, stamped with its shift. */
+private const val DRAFT_HANDOVER = "handover"
 
 /** How long a line can be and still read as a reusable phrase, not a task. */
 private const val QUICK_PHRASE_MAX_CHARS = 34

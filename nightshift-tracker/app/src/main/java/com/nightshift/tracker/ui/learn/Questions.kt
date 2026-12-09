@@ -51,8 +51,10 @@ import com.nightshift.tracker.ui.theme.TextSecondary
 fun QuestionCaptureDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
+    draft: String = "",
+    onDraftChange: (String) -> Unit = {},
 ) {
-    var question by remember { mutableStateOf("") }
+    val question = draft
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Look up later") },
@@ -65,7 +67,7 @@ fun QuestionCaptureDialog(
                 )
                 OutlinedTextField(
                     value = question,
-                    onValueChange = { question = it },
+                    onValueChange = onDraftChange,
                     label = { Text("The question") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
@@ -147,6 +149,8 @@ fun ResearchSection(vm: MainViewModel) {
                 vm.addQuestion(it)
                 showAdd = false
             },
+            draft = vm.questionDraft.collectAsStateValue(),
+            onDraftChange = { vm.setQuestionDraft(it) },
         )
     }
 }

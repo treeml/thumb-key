@@ -67,6 +67,7 @@ fun HandoverScreen(vm: MainViewModel) {
     val generation = vm.dataGeneration.collectAsStateValue()
     val aiState = vm.aiState.collectAsStateValue()
     val needsReview = vm.batchNeedsReview.collectAsStateValue()
+    val undoable = vm.preTidyText.collectAsStateValue()
 
     Scaffold(
         containerColor = Ink,
@@ -150,6 +151,16 @@ fun HandoverScreen(vm: MainViewModel) {
                     onClick = { vm.markBatchReviewed() },
                     tone = DangerRed,
                     filled = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // A rebuild and a tidy both replace the whole document. Either way
+            // the version the user wrote is kept until they move on from it.
+            if (undoable != null) {
+                NsAction(
+                    label = "Undo — put my wording back",
+                    onClick = { vm.undoHandoverTidy() },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

@@ -224,6 +224,8 @@ fun LogbookScreen(vm: MainViewModel) {
                 vm.addQuestion(q)
                 showNewQuestion = false
             },
+            draft = vm.questionDraft.collectAsStateValue(),
+            onDraftChange = { vm.setQuestionDraft(it) },
         )
     }
 }
@@ -480,21 +482,25 @@ private fun PickRow(
 private fun NewQuestionDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
+    draft: String,
+    onDraftChange: (String) -> Unit,
 ) {
-    var question by remember { mutableStateOf("") }
+    val question = draft
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Look up later") },
         text = {
             OutlinedTextField(
                 value = question,
-                onValueChange = { question = it },
+                onValueChange = onDraftChange,
                 label = { Text("The question") },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 2,
             )
         },
-        confirmButton = { TextButton(onClick = { onSave(question) }) { Text("Save") } },
+        confirmButton = {
+            TextButton(onClick = { if (question.isNotBlank()) onSave(question) }) { Text("Save") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         containerColor = Surface1,
     )

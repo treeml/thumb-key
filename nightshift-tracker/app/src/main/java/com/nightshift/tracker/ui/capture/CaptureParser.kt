@@ -201,13 +201,11 @@ private fun peelIdentity(raw: String): Identity {
 
 // ---- the rest of the line ----
 
-private val BED_SHORT = Regex("""\bb(\d{1,3}[a-dA-D]?)\b""")
 private val BED_WORD = Regex("""\bbed\s*(\d{1,3}[a-dA-D]?)\b""", RegexOption.IGNORE_CASE)
 private val BANG_PRIORITY = Regex("""(?:^|\s)!([123])\b""")
 private val MINUTES = Regex("""\b(\d{1,3})\s*(?:m|min|mins|minute|minutes)\b""", RegexOption.IGNORE_CASE)
 private val HOURS = Regex("""\b(\d{1,2})(?:\.(\d))?\s*(?:h|hr|hrs|hour|hours)\b""", RegexOption.IGNORE_CASE)
 private val URGENT_WORDS = Regex("""\b(urgent|urgently|asap|now|stat)\b""", RegexOption.IGNORE_CASE)
-private val SOON_WORDS = Regex("""\b(soon|shortly)\b""", RegexOption.IGNORE_CASE)
 private val ROUTINE_WORDS = Regex("""\b(routine|later|whenever|non[- ]urgent)\b""", RegexOption.IGNORE_CASE)
 private val FILLER = Regex("""\b(in|at|for)\s*$""", RegexOption.IGNORE_CASE)
 
@@ -242,9 +240,16 @@ fun parseCapture(raw: String, now: Long = System.currentTimeMillis()): ParsedCap
         if (mins != null) minutes = (minutes ?: 0) + mins
     }
 
-    // A bed named mid-sentence ("chase the gas, bed 12") still counts.
+    // A bed named mid-sentence ("chase the gas, bed 12") still counts, but it
+    // has to say "bed" or "room".
+    //
+    // A bare bNN used to count here too, and that is not safe in the middle of
+    // a sentence on a ward: "give B12" became bed 12, and the B12 was deleted
+    // out of the task on its way. A leading bNN is still read as a bed by
+    // peelIdentity, which is where that habit actually lives — "b56 MB 122484
+    // chase potassium". Mid-sentence it is far more likely to be a vitamin
+    // than a bed, and guessing wrong costs a word out of a clinical note.
     if (bed.isBlank()) consume(BED_WORD) { m -> bed = m.groupValues[1].uppercase() }
-    if (bed.isBlank()) consume(BED_SHORT) { m -> bed = m.groupValues[1].uppercase() }
 
     consume(BANG_PRIORITY) { m -> priority = m.groupValues[1].toInt() }
     if (priority == 2) {
@@ -253,9 +258,10 @@ fun parseCapture(raw: String, now: Long = System.currentTimeMillis()): ParsedCap
     if (priority == 2) {
         consume(ROUTINE_WORDS) { priority = 3 }
     }
-    if (priority == 2) {
-        consume(SOON_WORDS) { priority = 2 }
-    }
+    // "soon" is deliberately NOT consumed. Normal priority is already 2, so
+    // matching it changed nothing and the word was simply deleted out of the
+    // task — the user typed it, the app swallowed it, and nothing anywhere
+    // recorded it. A word that buys no behaviour stays in the text.
 
     // Tidy the leftovers: collapse runs of spaces, drop dangling "in"/"at"/"for".
     //

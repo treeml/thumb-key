@@ -52,6 +52,38 @@ object AppSettings {
         expandRows.value = p.getBoolean(KEY_EXPAND_ROWS, false)
     }
 
+    // ---- Drafts ----
+    //
+    // The handover and the note-send screen are long pieces of text the user
+    // writes by hand, and they used to exist only as a value in memory: a
+    // process kill while the camera or the dialler was in front of the app
+    // took the lot, silently. They are kept here, stamped with the shift they
+    // belong to, so a draft can never surface in somebody's next shift.
+
+    private fun draftKey(name: String) = "draft_$name"
+
+    private fun draftShiftKey(name: String) = "draft_shift_$name"
+
+    fun loadDraft(context: Context, name: String, shiftId: String): String? {
+        val p = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        if (p.getString(draftShiftKey(name), null) != shiftId) return null
+        return p.getString(draftKey(name), null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveDraft(context: Context, name: String, shiftId: String, text: String) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(draftKey(name), text)
+            .putString(draftShiftKey(name), shiftId)
+            .apply()
+    }
+
+    fun clearDraft(context: Context, name: String) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .remove(draftKey(name))
+            .remove(draftShiftKey(name))
+            .apply()
+    }
+
     private fun put(context: Context, key: String, value: Boolean) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, value).apply()
     }

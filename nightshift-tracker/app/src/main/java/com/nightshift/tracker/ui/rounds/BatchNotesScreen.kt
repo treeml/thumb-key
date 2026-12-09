@@ -52,6 +52,7 @@ import com.nightshift.tracker.ai.AiFactory
 import com.nightshift.tracker.ui.AiState
 import com.nightshift.tracker.ui.MainViewModel
 import com.nightshift.tracker.ui.Screen
+import com.nightshift.tracker.ui.design.NsAction
 import com.nightshift.tracker.ui.jobs.collectAsStateValue
 import com.nightshift.tracker.ui.reviews.copyToClipboard
 import com.nightshift.tracker.ui.theme.CardBody
@@ -74,6 +75,7 @@ fun BatchNotesScreen(vm: MainViewModel) {
     val text = vm.batchText.collectAsStateValue()
     val aiState = vm.aiState.collectAsStateValue()
     val needsReview = vm.batchNeedsReview.collectAsStateValue()
+    val undoable = vm.preTidyText.collectAsStateValue()
     val subject = vm.batchSubject.collectAsStateValue()
     var showKeyDialog by remember { mutableStateOf(false) }
 
@@ -145,6 +147,17 @@ fun BatchNotesScreen(vm: MainViewModel) {
                         color = DangerRed,
                     )
                 }
+            }
+
+            // Your own wording back, verbatim. Tidying replaces a note you may
+            // have written by hand, and a one-way replacement of your own words
+            // is not something a single tap should be able to do.
+            if (undoable != null) {
+                NsAction(
+                    label = "Undo tidy — put my wording back",
+                    onClick = { vm.undoBatchTidy() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             OutlinedTextField(

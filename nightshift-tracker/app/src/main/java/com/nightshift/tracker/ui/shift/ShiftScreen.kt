@@ -120,6 +120,8 @@ fun ShiftScreen(vm: MainViewModel) {
                 vm.addQuestion(it)
                 showResearchCapture = false
             },
+            draft = vm.questionDraft.collectAsStateValue(),
+            onDraftChange = { vm.setQuestionDraft(it) },
         )
     }
 }
