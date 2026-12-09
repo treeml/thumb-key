@@ -615,10 +615,44 @@ class MainViewModel(
                     current = target
                     openBedId.value = target.id
                 }
+
+                // Nothing the user typed is allowed to vanish.
+                //
+                // The parser peels initials and an MRN off the front of a line
+                // so they can live on the bed instead of being retyped into
+                // every task. That is only safe if there is a bed to put them
+                // on. There was no bed when the line named no bed and none was
+                // already targeted, and there was no room for them when the
+                // bed already carried different details — and in both cases
+                // the peeled-off identity was simply dropped, having already
+                // been removed from the task text. Typing an MRN into the
+                // capture bar with no bed open destroyed it.
+                //
+                // So anything that did not make it onto a bed goes back into
+                // the task text, exactly where it was typed. Peeling is an
+                // optimisation; losing the number is not an acceptable price
+                // for it.
+                val keptPatient =
+                    parsed.patient.isBlank() ||
+                        target?.patientName?.equals(parsed.patient.trim(), ignoreCase = true) == true
+                val keptMrn =
+                    parsed.mrn.isBlank() || target?.mrn?.trim() == parsed.mrn.trim()
+                val stranded =
+                    buildList {
+                        if (!keptPatient) add(parsed.patient.trim())
+                        if (!keptMrn) add(parsed.mrn.trim())
+                    }.filter { it.isNotBlank() }
+                val text =
+                    if (stranded.isEmpty()) {
+                        parsed.text
+                    } else {
+                        (stranded.joinToString(" ") + " " + parsed.text).trim()
+                    }
+
                 val job = repo.addJob(shift.id)
                 val withDetail =
                     job.copy(
-                        text = parsed.text,
+                        text = text,
                         bedId = target?.id,
                         bed = target?.label.orEmpty(),
                         priority = parsed.priority,

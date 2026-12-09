@@ -171,12 +171,23 @@ fun CaptureBar(
             .onFailure { Toast.makeText(context, "No speech recogniser on this phone", Toast.LENGTH_SHORT).show() }
     }
 
+    /**
+     * A seed may add to the box. It may never empty it.
+     *
+     * An empty seed has always meant "focus the bar" — openBed and the Rounds
+     * tab's "+ Jobs" both send one — but it was assigned straight over the
+     * text, so anything half-written was wiped by arriving at the board. And a
+     * seeded phrase replaced the line instead of joining it. Text in this box
+     * is text that has not been saved anywhere yet, which makes it the most
+     * fragile thing in the app; nothing gets to overwrite it.
+     */
     LaunchedEffect(seed) {
-        if (seed != null) {
-            raw = seed
-            onSeedConsumed()
-            runCatching { focusRequester.requestFocus() }
+        val incoming = seed ?: return@LaunchedEffect
+        if (incoming.isNotBlank()) {
+            raw = if (raw.isBlank()) incoming else raw.trimEnd() + " " + incoming
         }
+        onSeedConsumed()
+        runCatching { focusRequester.requestFocus() }
     }
 
     /**
