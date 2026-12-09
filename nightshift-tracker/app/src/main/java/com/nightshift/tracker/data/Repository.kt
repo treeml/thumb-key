@@ -217,6 +217,28 @@ class Repository(
 
     suspend fun updateJob(job: Job) = commit { jobDao.update(job) }
 
+    /**
+     * Add text to the end of a task, against the row as it is right now.
+     *
+     * Scanning a chart takes seconds with the camera in front of the app, and
+     * whatever copy of the job the screen was holding when the shutter opened
+     * is not to be trusted by the time the text comes back. So this re-reads
+     * the row and appends, rather than writing a remembered one back.
+     */
+    suspend fun appendJobText(jobId: String, addition: String) =
+        commit {
+            val current = jobDao.byId(jobId)
+            if (current != null && addition.isNotBlank()) {
+                val merged =
+                    if (current.text.isBlank()) {
+                        addition
+                    } else {
+                        current.text.trimEnd() + "\n" + addition
+                    }
+                jobDao.update(current.copy(text = merged))
+            }
+        }
+
     /** Done: hide from the active list; kill any running timer with it. */
     suspend fun completeJob(job: Job) =
         commit {

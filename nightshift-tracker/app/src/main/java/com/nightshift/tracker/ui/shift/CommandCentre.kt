@@ -388,6 +388,11 @@ private fun NextRow(
                 )
             }
         }
+        // Same P as the board. The Centre is the screen you glance at, so a
+        // thing you have already started has to say so here too.
+        if (item.inProgress) {
+            NsChip("P", MaterialTheme.colorScheme.primary, strong = true)
+        }
         Text(
             if (due != null) dueText(due, now) else "URGENT",
             style = MaterialTheme.typography.labelSmall,

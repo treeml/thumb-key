@@ -13,8 +13,8 @@ android {
         applicationId = "com.nightshift.tracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "4.9.1"
+        versionCode = 33
+        versionName = "4.10.0"
         vectorDrawables { useSupportLibrary = true }
     }
 

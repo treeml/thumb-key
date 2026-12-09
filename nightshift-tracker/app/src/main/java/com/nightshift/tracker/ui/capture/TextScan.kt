@@ -52,6 +52,28 @@ private val NAME_LINE =
  * that should never commit without being looked at, because a camera pointed
  * at a ward will happily read the patient in the next bed.
  */
+/** A line has to carry at least one letter or digit to be worth keeping. */
+private val MEANINGFUL = Regex("""[A-Za-z0-9]""")
+
+/**
+ * Everything the camera could read, tidied just enough to live in a task.
+ *
+ * The capture-bar scan is the opposite of this: it throws the text away and
+ * keeps only the bed, initials and MRN, because what it is filling in is one
+ * short line. Photographing a medication chart is a different job — the point
+ * is the drugs, doses and times, so all of it is kept, in the order it was
+ * printed. Blank lines and the single stray characters that OCR makes out of
+ * gridlines and tick boxes are dropped; nothing else is interpreted, because a
+ * drug chart is not something to be clever with.
+ */
+fun scanToTaskText(raw: String): String =
+    raw
+        .lines()
+        .map { it.trim() }
+        .filter { it.length >= 2 && MEANINGFUL.containsMatchIn(it) }
+        .joinToString("\n")
+        .trim()
+
 fun scanToCaptureLine(raw: String): String {
     val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
 

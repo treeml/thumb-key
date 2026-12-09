@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,6 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -32,10 +35,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nightshift.tracker.ui.MainViewModel
 import com.nightshift.tracker.ui.Screen
 import com.nightshift.tracker.ui.capture.bedLabel
+import com.nightshift.tracker.ui.capture.scanToTaskText
+import com.nightshift.tracker.ui.capture.TextScan
+import com.nightshift.tracker.data.PhotoStore
 import com.nightshift.tracker.ui.components.ArmedDeleteButton
 import com.nightshift.tracker.ui.components.DbTextField
 import com.nightshift.tracker.ui.components.DueTimeDialog
@@ -52,6 +59,7 @@ import com.nightshift.tracker.ui.theme.Accent
 import com.nightshift.tracker.ui.theme.Ink
 import com.nightshift.tracker.ui.theme.SoonYellow
 import com.nightshift.tracker.ui.theme.TextSecondary
+import android.widget.Toast
 import kotlinx.coroutines.delay
 
 /**
@@ -90,6 +98,56 @@ fun JobDetailScreen(
     }
     val due = job.timerEndAt
     val urgency = dueColor(due, job.priority, now)
+
+    val context = LocalContext.current
+
+    /**
+     * Photograph a chart, get its words into the task.
+     *
+     * The camera app owns the camera, so this needs no CAMERA permission, and
+     * the recogniser is the model bundled in the APK, so no part of the image
+     * or the text goes anywhere near a network — the app has no INTERNET
+     * permission to do it with.
+     *
+     * The photograph itself is deleted the instant the words are out of it. A
+     * picture of a drug chart is about the most identifying thing this app
+     * could hold, and once the text is in the task the image has done its job.
+     */
+    var pendingScan by remember { mutableStateOf<String?>(null) }
+    val scanner =
+        rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+            val name = pendingScan
+            pendingScan = null
+            if (!taken || name == null) return@rememberLauncherForActivityResult
+            val file = PhotoStore.file(context, name)
+            TextScan.read(
+                context = context,
+                uri = PhotoStore.uriFor(context, name),
+                onDone = { raw ->
+                    runCatching { file.delete() }
+                    val scanned = scanToTaskText(raw)
+                    if (scanned.isBlank()) {
+                        Toast.makeText(context, "Couldn't read any text", Toast.LENGTH_SHORT).show()
+                    } else {
+                        vm.appendScannedText(jobId, scanned)
+                    }
+                },
+                onError = { message ->
+                    runCatching { file.delete() }
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+
+    fun scan() {
+        val name = "scan-" + PhotoStore.newFileName()
+        pendingScan = name
+        runCatching { scanner.launch(PhotoStore.uriFor(context, name)) }
+            .onFailure {
+                pendingScan = null
+                Toast.makeText(context, "No camera app available", Toast.LENGTH_SHORT).show()
+            }
+    }
     val back = { vm.screen.value = Screen.ActiveShift }
 
     Scaffold(
@@ -126,6 +184,13 @@ fun JobDetailScreen(
                 label = "Job",
                 seedKey = "$jobId-$generation-text",
                 minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            NsAction(
+                label = "Scan a chart into this task",
+                onClick = { scan() },
+                icon = Icons.Filled.DocumentScanner,
                 modifier = Modifier.fillMaxWidth(),
             )
 

@@ -163,6 +163,20 @@ class MainViewModel(
     fun updateJob(job: Job) = viewModelScope.launch { repo.updateJob(job) }
 
     /**
+     * Text read off a photograph, appended to a task.
+     *
+     * The generation bump is what makes it appear: the job's text field seeds
+     * its editing buffer from a key that includes the generation, so without it
+     * the new text would be in the database and invisible on screen.
+     */
+    fun appendScannedText(jobId: String, addition: String) =
+        viewModelScope.launch {
+            if (addition.isBlank()) return@launch
+            repo.appendJobText(jobId, addition)
+            bumpGeneration()
+        }
+
+    /**
      * Done, with a way back.
      *
      * Swiping is now the only way to finish something, which makes a stray

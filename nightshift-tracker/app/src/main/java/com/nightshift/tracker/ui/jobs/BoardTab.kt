@@ -514,12 +514,12 @@ private fun BoardRow(
                     modifier = Modifier.size(14.dp),
                 )
             }
+            // Started but not finished. This was a faint "···" that read as
+            // nothing at all at arm's length in a corridor; a letter you can
+            // actually see is the difference between knowing you have already
+            // been to a patient and going back twice.
             if (item.inProgress) {
-                Text(
-                    "···",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                NsChip("P", MaterialTheme.colorScheme.primary, strong = true)
             }
             if (due != null) {
                 Text(
