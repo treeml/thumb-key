@@ -126,7 +126,7 @@ fun ShiftScreen(vm: MainViewModel) {
                     .map { it.label }
                     .sortedWith(compareBy<String>({ bedRank(it).first }, { bedRank(it).second })),
             buttons = vm.padButtons.collectAsStateValue(),
-            added = vm.padAdded.collectAsStateValue(),
+            steps = vm.padSteps.collectAsStateValue(),
             onAdd = { bed, text, priority, minutes -> vm.padAdd(bed, text, priority, minutes) },
             onUndo = { vm.padUndoLast() },
             onDismiss = { vm.closePad() },

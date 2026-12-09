@@ -75,22 +75,53 @@ private val URO_DEFAULTS =
     )
 
 /**
+ * One tap on the pad, and what the task looked like before it.
+ *
+ * [before] is null when the tap created the task. Undo puts the task back
+ * exactly as it was — text, priority and deadline — or removes it.
+ */
+data class PadStep(
+    val label: String,
+    val bedKey: String,
+    val jobId: String,
+    val before: Job?,
+)
+
+/** Pad taps are joined with this, so the pieces of a task can be counted again. */
+internal const val PAD_JOIN = ", "
+
+private val PAD_SPLIT = Regex("""[,;\n]""")
+
+/**
  * The pad's buttons, most-used first.
  *
  * Starts as the default set in its printed order. Every job ever written
  * counts towards a button's rank — tapped from the pad or typed in the bar —
- * so the things done every night drift to the top, and a phrase typed three
+ * so the things done every night drift to the top, and a phrase used three
  * times earns a button and pushes out a default that has never been used.
- * Only short, reusable phrases qualify, on the same rule as the chip row:
- * nothing long, and nothing carrying a patient's number.
+ *
+ * A pad task is several buttons in one line ("Chase K, ECG, Cannula"), so use
+ * is counted per piece, not per task: each job's text is split on commas,
+ * semicolons and line breaks first. Only short, reusable phrases qualify, on
+ * the same rule as the chip row: nothing long, and nothing carrying a
+ * patient's number.
  */
 internal fun buildPadButtons(history: List<PhraseUse>): List<String> {
-    val uses = history.associate { it.text.trim().lowercase() to it.uses }
+    val uses = LinkedHashMap<String, Int>()
+    val spelling = LinkedHashMap<String, String>()
+    history.forEach { row ->
+        row.text.split(PAD_SPLIT).map { it.trim() }.filter { it.isNotEmpty() }.forEach { piece ->
+            val key = piece.lowercase()
+            uses[key] = (uses[key] ?: 0) + row.uses
+            if (key !in spelling) spelling[key] = piece
+        }
+    }
     val defaults = if (BuildConfig.URO) URO_DEFAULTS else NIGHT_DEFAULTS
     val learned =
-        history
-            .filter { it.uses >= PAD_LEARN_AFTER }
-            .map { it.text.trim() }
+        uses
+            .filter { it.value >= PAD_LEARN_AFTER }
+            .keys
+            .mapNotNull { spelling[it] }
             .filter { isQuickPhrase(it) }
     return (defaults + learned)
         .distinctBy { it.lowercase() }
@@ -112,12 +143,14 @@ internal fun padBedLabel(input: String): String = input.trim().replace(PAD_BED_P
  *
  * Most of a night is the same dozen jobs for different people, and the slow
  * half of writing one down is the job, not the bed. So the patient is chosen
- * first — already, if the pad was opened from a bed — and then every tap is one
- * job for them. The pad stays open: "chase K, ECG, cannula" is three taps.
+ * first — already, if the pad was opened from a bed — and then every tap adds
+ * to ONE task for them: three taps make "Chase K, ECG, Cannula", not three
+ * rows on the board. The first version made a task per tap, which turned one
+ * patient's to-do into a pile of one-word jobs.
  *
- * Holding a button offers urgent or a deadline before adding. Everything added
- * is listed at the bottom with an undo, because a pad of buttons is the easiest
- * thing in the app to hit by accident.
+ * Holding a button makes the task urgent or gives it a deadline as well. What
+ * the task holds so far is shown at the bottom with an undo, because a pad of
+ * buttons is the easiest thing in the app to hit by accident.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,7 +158,7 @@ fun QuickPad(
     initialBed: String,
     beds: List<String>,
     buttons: List<String>,
-    added: List<Job>,
+    steps: List<PadStep>,
     onAdd: (bed: String, text: String, priority: Int, minutes: Int?) -> Unit,
     onUndo: () -> Unit,
     onDismiss: () -> Unit,
@@ -193,13 +226,13 @@ fun QuickPad(
             val holding = armed
             if (holding == null) {
                 Text(
-                    "Tap to add. Hold a button for urgent or a time.",
+                    "Every tap adds to one task for this bed. Hold a button for urgent or a time.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                 )
             } else {
                 Text(
-                    "$holding — add as",
+                    "$holding — add, and make the task",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -237,16 +270,23 @@ fun QuickPad(
                 }
             }
 
-            if (added.isNotEmpty()) {
+            // The task as it stands, for the bed in front of you. Seeing the
+            // line grow is the confirmation that a tap landed where you meant.
+            val mine = steps.filter { it.bedKey == target.lowercase() }
+            if (steps.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
                     Text(
-                        "Added ${added.size}: " + added.takeLast(3).joinToString(" · ") { it.text },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 2,
+                        if (mine.isEmpty()) {
+                            "Nothing added for this bed yet"
+                        } else {
+                            "One task: " + mine.joinToString(PAD_JOIN) { it.label }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (mine.isEmpty()) TextSecondary else MaterialTheme.colorScheme.primary,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )

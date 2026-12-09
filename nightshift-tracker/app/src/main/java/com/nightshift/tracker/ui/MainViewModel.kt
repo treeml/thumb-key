@@ -22,6 +22,8 @@ import com.nightshift.tracker.data.ShiftSnapshot
 import com.nightshift.tracker.data.WardRound
 import com.nightshift.tracker.ui.capture.parseCapture
 import com.nightshift.tracker.ui.capture.buildPadButtons
+import com.nightshift.tracker.ui.capture.PAD_JOIN
+import com.nightshift.tracker.ui.capture.PadStep
 import com.nightshift.tracker.ui.capture.padBedLabel
 import com.nightshift.tracker.ui.settings.AppSettings
 import com.nightshift.tracker.ui.handover.buildHandover
@@ -553,18 +555,18 @@ class MainViewModel(
     /** The pad's buttons: defaults plus the user's own phrases, most-used first. */
     val padButtons: StateFlow<List<String>> =
         repo.jobDao
-            .topPhrases(80)
+            .topPhrases(500)
             .map { buildPadButtons(it) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, buildPadButtons(emptyList()))
 
     /** Null while the pad is closed; otherwise the bed it opened on ("" for none). */
     val padBed = MutableStateFlow<String?>(null)
 
-    /** Jobs added since the pad was opened, oldest first, so the last can be undone. */
-    val padAdded = MutableStateFlow<List<Job>>(emptyList())
+    /** Every tap since the pad was opened, oldest first, so the last can be undone. */
+    val padSteps = MutableStateFlow<List<PadStep>>(emptyList())
 
     fun openPad(bed: String?) {
-        padAdded.value = emptyList()
+        padSteps.value = emptyList()
         padBed.value = bed.orEmpty()
     }
 
@@ -573,7 +575,13 @@ class MainViewModel(
     }
 
     /**
-     * One tap on the pad: one job, written exactly as the button reads.
+     * One tap on the pad: one more item on this bed's task.
+     *
+     * The first tap for a bed creates a task; every later tap for that bed,
+     * until the pad is closed, joins the same one. Urgent applies to the whole
+     * task, and of two deadlines the earlier one stands. A tap never touches a
+     * task the pad did not start in this sitting, so nothing written earlier
+     * can be changed by it.
      *
      * Nothing goes through the capture parser. The text is a known phrase and
      * the bed, priority and deadline arrive as values, so there is nothing to
@@ -583,28 +591,58 @@ class MainViewModel(
         viewModelScope.launch {
             val shift = activeShift.value ?: return@launch
             val label = padBedLabel(bed)
-            val target = if (label.isBlank()) null else repo.ensureBed(shift.id, label)
-            if (target != null) openBedId.value = target.id
-            val job = repo.addJob(shift.id)
-            val detailed =
-                job.copy(
-                    text = text,
-                    bedId = target?.id,
-                    bed = target?.label.orEmpty(),
-                    priority = priority,
-                )
-            repo.updateJob(detailed)
+            val key = label.lowercase()
             val due = minutes?.let { System.currentTimeMillis() + it * 60_000L }
-            if (due != null) repo.setJobTimer(detailed, due)
-            padAdded.value = padAdded.value + detailed.copy(timerEndAt = due)
+
+            // Read from the database, not from memory: the row is the truth.
+            val current =
+                padSteps.value
+                    .lastOrNull { it.bedKey == key }
+                    ?.let { repo.jobDao.byId(it.jobId) }
+                    ?.takeIf { it.status != 2 }
+
+            if (current == null) {
+                val target = if (label.isBlank()) null else repo.ensureBed(shift.id, label)
+                if (target != null) openBedId.value = target.id
+                val job = repo.addJob(shift.id)
+                val detailed =
+                    job.copy(
+                        text = text,
+                        bedId = target?.id,
+                        bed = target?.label.orEmpty(),
+                        priority = priority,
+                    )
+                repo.updateJob(detailed)
+                if (due != null) repo.setJobTimer(detailed, due)
+                padSteps.value = padSteps.value + PadStep(text, key, job.id, before = null)
+            } else {
+                val merged =
+                    current.copy(
+                        text = if (current.text.isBlank()) text else current.text.trimEnd() + PAD_JOIN + text,
+                        priority = minOf(current.priority, priority),
+                    )
+                repo.updateJob(merged)
+                // Re-armed even when the time has not moved, so the alarm
+                // reads the task as it is now rather than as it was.
+                val earliest = listOfNotNull(current.timerEndAt, due).minOrNull()
+                if (earliest != null) repo.setJobTimer(merged, earliest)
+                padSteps.value = padSteps.value + PadStep(text, key, current.id, before = current)
+            }
         }
 
-    /** Takes back the most recent pad job, alarm and all. */
+    /** Takes back the last tap: the task as it was before it, or no task at all. */
     fun padUndoLast() =
         viewModelScope.launch {
-            val last = padAdded.value.lastOrNull() ?: return@launch
-            padAdded.value = padAdded.value.dropLast(1)
-            repo.deleteJob(last)
+            val last = padSteps.value.lastOrNull() ?: return@launch
+            padSteps.value = padSteps.value.dropLast(1)
+            val before = last.before
+            if (before == null) {
+                repo.jobDao.byId(last.jobId)?.let { repo.deleteJob(it) }
+            } else {
+                // Writes the earlier row back and puts its alarm back with it,
+                // or cancels one the undone tap had set.
+                repo.setJobTimer(before, before.timerEndAt)
+            }
         }
 
     /** Rounds and reviews that have a photo attached — a marker on the board. */
