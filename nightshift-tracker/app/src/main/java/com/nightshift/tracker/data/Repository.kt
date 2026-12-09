@@ -60,6 +60,19 @@ class Repository(
                     reviewDao.upsert(review.copy(remindAt = null))
                 }
             }
+            // Clinical photos do not outlive the shift they were taken on.
+            // They exist to get you through the night, and the longer a
+            // picture of a wound sits on a personal phone the less defensible
+            // it is. The note it informed stays; the image goes.
+            val owners =
+                (
+                    reviewDao.forShiftOnce(shift.id).map { it.id } +
+                        wardRoundDao.forShiftOnce(shift.id).map { it.id }
+                ).toSet()
+            photoDao.allOnce().filter { it.ownerId in owners }.forEach { photo ->
+                PhotoStore.delete(context, photo.fileName)
+                photoDao.delete(photo.id)
+            }
             shiftDao.upsert(shift.copy(archived = true, archivedAt = System.currentTimeMillis()))
         }
 

@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,7 +47,9 @@ import com.nightshift.tracker.ui.design.dueColor
 import com.nightshift.tracker.ui.design.dueText
 import com.nightshift.tracker.ui.design.isOverdue
 import com.nightshift.tracker.ui.design.rememberNow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nightshift.tracker.ui.jobs.collectAsStateValue
+import com.nightshift.tracker.ui.settings.AppSettings
 import com.nightshift.tracker.ui.theme.Accent
 import com.nightshift.tracker.ui.theme.SoonYellow
 import com.nightshift.tracker.ui.theme.Surface1
@@ -72,6 +75,7 @@ fun CommandCentre(
     val reviews = vm.reviews.collectAsStateValue()
     val beds = vm.beds.collectAsStateValue()
     val now = rememberNow(10_000L)
+    val expandRows by AppSettings.expandRows.collectAsStateWithLifecycle()
 
     val items =
         jobs.filter { it.status != 2 }.map { BoardItem.JobItem(it) } +
@@ -127,6 +131,7 @@ fun CommandCentre(
                     NextRow(
                         item = item,
                         now = now,
+                        expanded = expandRows,
                         onClick = {
                             when (item) {
                                 is BoardItem.JobItem -> vm.openJob(item.job)
@@ -241,28 +246,34 @@ private fun ClockCard(
     val sinceBreak = shift.lastBreakAt?.let { TimeUnit.MILLISECONDS.toHours(now - it) }
     val breakOverdue = (sinceBreak ?: hours) >= 6
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(Surface1, RoundedCornerShape(Radius.lg))
-            .clickable(onClick = onBreak)
-            .padding(Space.lg),
-        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    // One line. The hours on shift are reassurance, not a headline — the list
+    // underneath is what the screen is for, and this used to eat the top of it.
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(Surface1, RoundedCornerShape(Radius.md))
+                .clickable(onClick = onBreak)
+                .padding(horizontal = Space.md, vertical = Space.sm),
     ) {
         Text(
-            "${hours}h ${mins}m on shift",
-            style = MaterialTheme.typography.headlineSmall,
+            "${hours}h ${mins}m on",
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
             when {
-                sinceBreak == null && breakOverdue -> "No break yet — tap to log one."
-                sinceBreak == null -> "No break logged. Tap when you take one."
-                breakOverdue -> "${sinceBreak}h since your last break. Tap to log another."
-                else -> "Break ${sinceBreak}h ago. Tap to log another."
+                sinceBreak == null -> "no break yet — tap to log"
+                breakOverdue -> "${sinceBreak}h since a break — tap to log"
+                else -> "break ${sinceBreak}h ago — tap to log"
             },
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = if (breakOverdue) SoonYellow else TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -344,11 +355,12 @@ private fun NextRow(
     item: BoardItem,
     now: Long,
     onClick: () -> Unit,
+    expanded: Boolean = false,
 ) {
     val due = item.dueAt
     val urgency = dueColor(due, item.priority, now)
     Row(
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = if (expanded) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
         modifier =
             Modifier
@@ -365,8 +377,8 @@ private fun NextRow(
             Text(
                 item.title,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
             if (item.bedText.isNotBlank()) {
                 Text(

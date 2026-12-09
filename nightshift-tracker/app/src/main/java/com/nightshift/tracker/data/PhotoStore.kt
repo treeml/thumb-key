@@ -29,9 +29,37 @@ object PhotoStore {
     private const val MAX_EDGE = 1600
     private const val QUALITY = 85
 
-    fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
+    /**
+     * Where new photos are written: the app's own folder on external storage,
+     * which the Files app can browse at Android/data/<package>/files/photos.
+     *
+     * Still app-scoped — not the camera roll, not visible to the gallery or to
+     * other apps, and excluded from cloud backup — but reachable by the person
+     * who took it, which app-private internal storage never was. Falls back to
+     * internal storage on a device with no external volume mounted.
+     */
+    fun dir(context: Context): File {
+        val external = context.getExternalFilesDir(null)?.let { File(it, DIR) }
+        val target = external ?: File(context.filesDir, DIR)
+        return target.apply { mkdirs() }
+    }
 
-    fun file(context: Context, fileName: String): File = File(dir(context), fileName)
+    /** Every directory a photo might be in, newest location first. */
+    private fun allDirs(context: Context): List<File> =
+        buildList {
+            context.getExternalFilesDir(null)?.let { add(File(it, DIR)) }
+            add(File(context.filesDir, DIR))
+        }
+
+    /**
+     * Photos written before the move to external storage still live internally,
+     * so a lookup checks both and only falls back to the new location for a
+     * file that does not exist yet.
+     */
+    fun file(context: Context, fileName: String): File =
+        allDirs(context).firstOrNull { File(it, fileName).exists() }
+            ?.let { File(it, fileName) }
+            ?: File(dir(context), fileName)
 
     fun newFileName(): String = "${UUID.randomUUID()}.jpg"
 
@@ -96,7 +124,7 @@ object PhotoStore {
     }
 
     fun delete(context: Context, fileName: String) {
-        runCatching { file(context, fileName).delete() }
+        runCatching { allDirs(context).forEach { File(it, fileName).delete() } }
     }
 
     /**
@@ -109,8 +137,10 @@ object PhotoStore {
     fun sweepOrphans(context: Context, keep: Set<String>) {
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         runCatching {
-            dir(context).listFiles()?.forEach { file ->
-                if (file.name !in keep && file.lastModified() < cutoff) file.delete()
+            allDirs(context).forEach { folder ->
+                folder.listFiles()?.forEach { file ->
+                    if (file.name !in keep && file.lastModified() < cutoff) file.delete()
+                }
             }
         }
     }

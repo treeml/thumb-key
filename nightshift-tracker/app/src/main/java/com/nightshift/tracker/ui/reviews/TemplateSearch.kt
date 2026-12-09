@@ -100,3 +100,46 @@ fun searchTemplates(
         }.sortedWith(compareBy({ it.second }, { it.third }))
         .map { it.first }
 }
+
+/**
+ * "What could this task be about?" — a different question from search.
+ *
+ * searchTemplates narrows: every word you type has to land, because you are
+ * looking for one thing you have in mind. Here nobody typed a query at all —
+ * these are the words of a job jotted down at 3 am, mostly irrelevant — so
+ * scoring is the other way round: count how many of the task's words hit a
+ * template, and offer the best few.
+ *
+ * Only strong hits count (a whole word, or the start of one). Fuzzy matching
+ * earns its place in a search box where a typo would otherwise find nothing;
+ * here it would just attach a differential to every task that mentions a bed.
+ */
+private val FILLER_WORDS =
+    setOf(
+        "and", "the", "for", "with", "this", "that", "from", "has", "had", "was", "are",
+        "not", "but", "all", "any", "out", "off", "per", "via", "now", "new", "old", "see",
+        "get", "put", "too", "her", "his", "him", "she", "they", "you", "then", "need",
+        "needs", "please", "plz", "asap", "today", "tonight", "overnight", "chase", "check",
+    )
+
+fun suggestTemplates(
+    text: String,
+    limit: Int = 3,
+    from: List<ReviewTemplate> = reviewTemplates,
+): List<ReviewTemplate> {
+    val words = tokens(text).filter { it.length >= 3 && it !in FILLER_WORDS }.distinct()
+    if (words.isEmpty()) return emptyList()
+
+    return from
+        .map { template ->
+            // Haystack fragments shorter than three letters are poison here:
+            // "c" out of the alias "c diff" matches every word starting with a
+            // c, which is how "call family" came back as possible diarrhoea.
+            val hay = haystack(template).filter { it.length >= 3 }.toSet()
+            template to
+                words.count { word -> hay.any { it == word || it.startsWith(word) } }
+        }.filter { it.second > 0 }
+        .sortedByDescending { it.second }
+        .take(limit)
+        .map { it.first }
+}

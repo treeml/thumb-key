@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,7 +48,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.dp
 import com.nightshift.tracker.data.Bed
 import com.nightshift.tracker.data.Job
@@ -67,6 +71,7 @@ import com.nightshift.tracker.ui.design.dueText
 import com.nightshift.tracker.ui.design.isOverdue
 import com.nightshift.tracker.ui.design.rememberNow
 import com.nightshift.tracker.ui.design.rememberTick
+import com.nightshift.tracker.ui.settings.AppSettings
 import com.nightshift.tracker.ui.reviews.CompletedReviewRow
 import com.nightshift.tracker.ui.theme.Accent
 import com.nightshift.tracker.ui.theme.Outline
@@ -127,6 +132,8 @@ fun BoardTab(
     var watchOnly by rememberSaveable { mutableStateOf(false) }
     val focused = vm.focusedBed.collectAsStateValue()
     val photoOwners = vm.photoOwners.collectAsStateValue()
+    val expanded by AppSettings.expandRows.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     val watchedLabels =
         beds.filter { it.watch }.map { it.label.trim().uppercase() }.toSet()
@@ -168,6 +175,12 @@ fun BoardTab(
                             onClick = { vm.openNewReview() },
                             icon = Icons.Filled.Add,
                             tone = Accent,
+                        )
+                        NsAction(
+                            label = if (expanded) "Full text" else "One line",
+                            onClick = { AppSettings.setExpandRows(context, !expanded) },
+                            icon = if (expanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
+                            filled = expanded,
                         )
                         if (focused != null) {
                             NsAction(
@@ -225,14 +238,14 @@ fun BoardTab(
                         )
                     }
                     items(boardOrder(groupItems, now), key = { it.key }) { item ->
-                        BoardRow(item = item, vm = vm, now = now, photoOwners = photoOwners)
+                        BoardRow(item = item, vm = vm, now = now, photoOwners = photoOwners, expanded = expanded)
                     }
                 }
 
                 if (loose.isNotEmpty()) {
                     item(key = "loose-header") { GroupHeading("NO BED (${loose.size})") }
                     items(boardOrder(loose, now), key = { it.key }) { item ->
-                        BoardRow(item = item, vm = vm, now = now, photoOwners = photoOwners)
+                        BoardRow(item = item, vm = vm, now = now, photoOwners = photoOwners, expanded = expanded)
                     }
                 }
 
@@ -319,8 +332,11 @@ private fun BedHeader(
 ) {
     val overdue = items.count { isOverdue(it.dueAt, now) }
     val urgent = items.count { it.priority == 1 }
-    val who =
-        listOfNotNull(bed?.patientName, bed?.mrn).filter { it.isNotBlank() }.joinToString(" · ")
+    // Name and MRN are laid out separately on purpose. Joined into one line
+    // the MRN was the half that got ellipsized away, which is how a number
+    // the user had typed in came to look like a number the app had eaten.
+    val who = bed?.patientName?.takeIf { it.isNotBlank() }
+    val mrn = bed?.mrn?.takeIf { it.isNotBlank() }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -337,7 +353,7 @@ private fun BedHeader(
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
         )
-        if (who.isNotBlank()) {
+        if (who != null) {
             Text(
                 who,
                 style = MaterialTheme.typography.labelSmall,
@@ -345,6 +361,16 @@ private fun BedHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        if (mrn != null) {
+            // No weight, so it never gives up room: a long name shortens
+            // before the MRN loses a single digit.
+            Text(
+                mrn,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
             )
         }
         Box(Modifier.weight(1f))
@@ -384,6 +410,7 @@ private fun BoardRow(
     vm: MainViewModel,
     now: Long,
     photoOwners: Set<String> = emptySet(),
+    expanded: Boolean = false,
 ) {
     val tick = rememberTick()
     val due = item.dueAt
@@ -422,7 +449,7 @@ private fun BoardRow(
     ) {
       Column {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (expanded) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
             modifier =
                 Modifier
@@ -473,8 +500,10 @@ private fun BoardRow(
             Text(
                 item.title,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                // Expanded means every word. A clipped line is fine for
+                // scanning and useless for a job you pasted a result into.
+                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (item.handover) {

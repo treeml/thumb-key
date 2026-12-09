@@ -18,6 +18,7 @@ object AppSettings {
     private const val KEY_HAPTIC = "haptics"
     private const val KEY_GROUP_BED = "group_jobs_by_bed"
     private const val KEY_ONDEVICE_VOICE = "on_device_voice"
+    private const val KEY_EXPAND_ROWS = "expand_rows"
 
     val leftHanded = MutableStateFlow(false)
     val largeText = MutableStateFlow(false)
@@ -37,6 +38,9 @@ object AppSettings {
      */
     val onDeviceVoice = MutableStateFlow(true)
 
+    /** Show every word of every row, rather than one clipped line. */
+    val expandRows = MutableStateFlow(false)
+
     fun load(context: Context) {
         val p = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         leftHanded.value = p.getBoolean(KEY_LEFT, false)
@@ -45,10 +49,16 @@ object AppSettings {
         haptics.value = p.getBoolean(KEY_HAPTIC, true)
         groupJobsByBed.value = p.getBoolean(KEY_GROUP_BED, false)
         onDeviceVoice.value = p.getBoolean(KEY_ONDEVICE_VOICE, true)
+        expandRows.value = p.getBoolean(KEY_EXPAND_ROWS, false)
     }
 
     private fun put(context: Context, key: String, value: Boolean) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, value).apply()
+    }
+
+    fun setExpandRows(context: Context, value: Boolean) {
+        expandRows.value = value
+        put(context, KEY_EXPAND_ROWS, value)
     }
 
     fun setOnDeviceVoice(context: Context, value: Boolean) {

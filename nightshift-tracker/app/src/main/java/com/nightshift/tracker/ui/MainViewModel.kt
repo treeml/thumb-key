@@ -465,11 +465,25 @@ class MainViewModel(
      * been written at least twice before it appears, so a one-off never takes
      * up a slot. This is the one thing in the app that gets faster the longer
      * it is used.
+     *
+     * A chip has to be SHORT to be worth a slot, and that is a correctness
+     * rule, not a cosmetic one. A whole task body that happened to be entered
+     * twice used to qualify, so a one-off sentence about one patient sat in
+     * the chip row of every new shift, reading exactly like a task that had
+     * followed the user from last night. Chips are for the fragments you
+     * retype — "chase bloods", "review in am" — so anything long, multi-line,
+     * or carrying a patient's own details is not a phrase and is not offered.
      */
     val quickPhrases: StateFlow<List<String>> =
         repo.jobDao
-            .topPhrases(12)
-            .map { rows -> rows.filter { it.uses >= 2 }.map { it.text.trim() }.take(5) }
+            .topPhrases(24)
+            .map { rows ->
+                rows
+                    .filter { it.uses >= 2 }
+                    .map { it.text.trim() }
+                    .filter { isQuickPhrase(it) }
+                    .take(5)
+            }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Rounds and reviews that have a photo attached — a marker on the board. */
@@ -855,4 +869,36 @@ class MainViewModel(
             }
         }
     }
+}
+
+/** How long a line can be and still read as a reusable phrase, not a task. */
+private const val QUICK_PHRASE_MAX_CHARS = 34
+
+/** How many words a phrase can hold before it is really a sentence. */
+private const val QUICK_PHRASE_MAX_WORDS = 5
+
+/** A run of 5+ digits: an MRN, a pager number, a result — never a phrase. */
+private val LONG_NUMBER = Regex("""\d{5,}""")
+
+/**
+ * Is this line a phrase worth a one-tap chip, or just a task that happens to
+ * have been typed twice?
+ *
+ * The chip row sits above the capture bar on every screen, in every shift, so
+ * whatever lands in it is permanent furniture. That is fine for "chase bloods"
+ * and wrong for a sentence about one patient on one night: it reads as a task
+ * that survived the shift, and tapping it quietly replaces whatever is in the
+ * capture bar. So the bar is deliberately high — short, one line, few words,
+ * and no patient-identifying numbers.
+ */
+private fun isQuickPhrase(text: String): Boolean {
+    val line = text.trim()
+    if (line.isEmpty()) return false
+    if (line.length > QUICK_PHRASE_MAX_CHARS) return false
+    if (line.contains('\n')) return false
+    if (line.count { it == ' ' } + 1 > QUICK_PHRASE_MAX_WORDS) return false
+    // An MRN in a chip is a patient's identity on display on every screen for
+    // the rest of the phone's life. It is also proof this was about one person.
+    if (LONG_NUMBER.containsMatchIn(line)) return false
+    return true
 }

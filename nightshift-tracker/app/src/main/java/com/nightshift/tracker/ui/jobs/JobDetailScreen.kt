@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -28,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -44,6 +46,9 @@ import com.nightshift.tracker.ui.design.SectionLabel
 import com.nightshift.tracker.ui.design.Space
 import com.nightshift.tracker.ui.design.dueColor
 import com.nightshift.tracker.ui.design.dueText
+import com.nightshift.tracker.ui.reviews.GuidancePanel
+import com.nightshift.tracker.ui.reviews.suggestTemplates
+import com.nightshift.tracker.ui.theme.Accent
 import com.nightshift.tracker.ui.theme.Ink
 import com.nightshift.tracker.ui.theme.SoonYellow
 import com.nightshift.tracker.ui.theme.TextSecondary
@@ -68,6 +73,7 @@ fun JobDetailScreen(
     val jobs = vm.jobs.collectAsStateValue()
     val job = jobs.firstOrNull { it.id == jobId }
     var showDuePicker by remember { mutableStateOf(false) }
+    var showHelp by rememberSaveable(jobId) { mutableStateOf(false) }
 
     // Deleted from under us (an undo toast, or a swipe on the list): just leave.
     if (job == null) {
@@ -152,6 +158,36 @@ fun JobDetailScreen(
                 filled = due != null,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            // What this task might be about, read off its own words.
+            //
+            // Matched locally against the same presentation templates the
+            // review search uses, so it works offline and nothing is sent
+            // anywhere. It suggests; it never fills anything in. Hidden until
+            // asked for, because most tasks are "chase a potassium" and need
+            // no differential at all.
+            val suggestions = remember(job.text) { suggestTemplates(job.text) }
+            if (suggestions.isNotEmpty() && job.text.isNotBlank()) {
+                NsAction(
+                    label = if (showHelp) "Hide suggestions" else "What could this be?",
+                    onClick = { showHelp = !showHelp },
+                    icon = Icons.AutoMirrored.Filled.HelpOutline,
+                    tone = if (showHelp) Accent else null,
+                    filled = showHelp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (showHelp) {
+                    suggestions.forEach { template ->
+                        GuidancePanel(template)
+                    }
+                    Text(
+                        "Suggestions from the words in this task. Nothing is filled in for you, " +
+                            "and nothing left the phone to work this out.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
 
             NsAction(
                 label = if (job.handover) "Flagged for handover" else "Flag for handover",
