@@ -230,6 +230,7 @@ fun CommandCentre(
             onJump = { vm.focusBed(it) },
             quickPhrases = phrases,
             onScan = { line, body -> vm.captureScan(line, body) },
+            onPad = { vm.openPad(target?.label) },
         )
     }
 }

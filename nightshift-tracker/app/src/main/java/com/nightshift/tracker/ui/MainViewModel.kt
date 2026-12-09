@@ -21,6 +21,8 @@ import com.nightshift.tracker.data.Shift
 import com.nightshift.tracker.data.ShiftSnapshot
 import com.nightshift.tracker.data.WardRound
 import com.nightshift.tracker.ui.capture.parseCapture
+import com.nightshift.tracker.ui.capture.buildPadButtons
+import com.nightshift.tracker.ui.capture.padBedLabel
 import com.nightshift.tracker.ui.settings.AppSettings
 import com.nightshift.tracker.ui.handover.buildHandover
 import com.nightshift.tracker.ui.reviews.ReviewTemplate
@@ -545,6 +547,65 @@ class MainViewModel(
                     .take(5)
             }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // ---- Quick-add pad ----
+
+    /** The pad's buttons: defaults plus the user's own phrases, most-used first. */
+    val padButtons: StateFlow<List<String>> =
+        repo.jobDao
+            .topPhrases(80)
+            .map { buildPadButtons(it) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, buildPadButtons(emptyList()))
+
+    /** Null while the pad is closed; otherwise the bed it opened on ("" for none). */
+    val padBed = MutableStateFlow<String?>(null)
+
+    /** Jobs added since the pad was opened, oldest first, so the last can be undone. */
+    val padAdded = MutableStateFlow<List<Job>>(emptyList())
+
+    fun openPad(bed: String?) {
+        padAdded.value = emptyList()
+        padBed.value = bed.orEmpty()
+    }
+
+    fun closePad() {
+        padBed.value = null
+    }
+
+    /**
+     * One tap on the pad: one job, written exactly as the button reads.
+     *
+     * Nothing goes through the capture parser. The text is a known phrase and
+     * the bed, priority and deadline arrive as values, so there is nothing to
+     * interpret and nothing that can be peeled off and misfiled.
+     */
+    fun padAdd(bed: String, text: String, priority: Int, minutes: Int?) =
+        viewModelScope.launch {
+            val shift = activeShift.value ?: return@launch
+            val label = padBedLabel(bed)
+            val target = if (label.isBlank()) null else repo.ensureBed(shift.id, label)
+            if (target != null) openBedId.value = target.id
+            val job = repo.addJob(shift.id)
+            val detailed =
+                job.copy(
+                    text = text,
+                    bedId = target?.id,
+                    bed = target?.label.orEmpty(),
+                    priority = priority,
+                )
+            repo.updateJob(detailed)
+            val due = minutes?.let { System.currentTimeMillis() + it * 60_000L }
+            if (due != null) repo.setJobTimer(detailed, due)
+            padAdded.value = padAdded.value + detailed.copy(timerEndAt = due)
+        }
+
+    /** Takes back the most recent pad job, alarm and all. */
+    fun padUndoLast() =
+        viewModelScope.launch {
+            val last = padAdded.value.lastOrNull() ?: return@launch
+            padAdded.value = padAdded.value.dropLast(1)
+            repo.deleteJob(last)
+        }
 
     /** Rounds and reviews that have a photo attached — a marker on the board. */
     val photoOwners: StateFlow<Set<String>> =
@@ -1079,7 +1140,7 @@ private val LONG_NUMBER = Regex("""\d{5,}""")
  * capture bar. So the bar is deliberately high — short, one line, few words,
  * and no patient-identifying numbers.
  */
-private fun isQuickPhrase(text: String): Boolean {
+internal fun isQuickPhrase(text: String): Boolean {
     val line = text.trim()
     if (line.isEmpty()) return false
     if (line.length > QUICK_PHRASE_MAX_CHARS) return false

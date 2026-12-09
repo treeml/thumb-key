@@ -87,6 +87,8 @@ fun CaptureBar(
     quickPhrases: List<String> = emptyList(),
     /** A photographed page: the identity line, and everything else it said. */
     onScan: (String, String) -> Unit = { _, _ -> },
+    /** Opens the quick-add pad; the chip is hidden when there is nowhere to open it. */
+    onPad: (() -> Unit)? = null,
 ) {
     var raw by remember { mutableStateOf("") }
     val parsed = remember(raw) { parseCapture(raw) }
@@ -265,6 +267,9 @@ fun CaptureBar(
                         MaterialTheme.colorScheme.primary
                     },
             )
+            if (onPad != null) {
+                Chip("Quick add", MaterialTheme.colorScheme.primary, onClick = onPad)
+            }
             if (raw.isBlank() && quickPhrases.isNotEmpty()) {
                 // Costs no permanent space: the moment you type, these are
                 // replaced by what the parser understood.

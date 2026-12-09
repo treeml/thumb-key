@@ -235,6 +235,7 @@ fun BoardTab(
                             now = now,
                             onEdit = { bed?.let { editingBedId = it.id } },
                             onToggleWatch = { bed?.let { vm.toggleWatch(it) } },
+                            onAdd = { vm.openPad(bed?.label ?: groupItems.first().bedText) },
                         )
                     }
                     items(boardOrder(groupItems, now), key = { it.key }) { item ->
@@ -280,6 +281,7 @@ fun BoardTab(
             onJump = { vm.focusBed(it) },
             quickPhrases = phrases,
             onScan = { line, body -> vm.captureScan(line, body) },
+            onPad = { vm.openPad(target?.label) },
         )
     }
 
@@ -330,6 +332,7 @@ private fun BedHeader(
     now: Long,
     onEdit: () -> Unit,
     onToggleWatch: () -> Unit,
+    onAdd: () -> Unit,
 ) {
     val overdue = items.count { isOverdue(it.dueAt, now) }
     val urgent = items.count { it.priority == 1 }
@@ -379,6 +382,19 @@ private fun BedHeader(
             overdue > 0 -> NsChip("$overdue overdue", UrgentRed, strong = true)
             urgent > 0 -> NsChip("$urgent urgent", UrgentRed)
         }
+        // Straight to the quick-add pad with this bed already chosen. Its own
+        // 44dp target, like the star: the heading beside it opens the bed's
+        // details, and the two must not be one tap apart by accident.
+        Icon(
+            Icons.Filled.Add,
+            contentDescription = "Quick add for this bed",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier =
+                Modifier
+                    .size(44.dp)
+                    .clickable(onClick = onAdd)
+                    .padding(11.dp),
+        )
         // One tap, on the heading itself. A worry you have to open a dialog to
         // record is a worry that goes unrecorded.
         Icon(

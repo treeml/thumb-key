@@ -31,7 +31,9 @@ import com.nightshift.tracker.ui.MainViewModel
 import com.nightshift.tracker.ui.Screen
 import com.nightshift.tracker.ui.guides.GuidesTab
 import com.nightshift.tracker.ui.guides.UroLearnTab
+import com.nightshift.tracker.ui.capture.QuickPad
 import com.nightshift.tracker.ui.jobs.BoardTab
+import com.nightshift.tracker.ui.jobs.bedRank
 import com.nightshift.tracker.ui.jobs.collectAsStateValue
 import com.nightshift.tracker.ui.learn.QuestionCaptureDialog
 import com.nightshift.tracker.ui.rounds.RoundsTab
@@ -111,6 +113,24 @@ fun ShiftScreen(vm: MainViewModel) {
                 else -> GuidesTab(vm)
             }
         }
+    }
+
+    // One pad for the whole shift screen, whichever tab asked for it.
+    val padBed = vm.padBed.collectAsStateValue()
+    if (padBed != null) {
+        QuickPad(
+            initialBed = padBed,
+            beds =
+                vm.beds
+                    .collectAsStateValue()
+                    .map { it.label }
+                    .sortedWith(compareBy<String>({ bedRank(it).first }, { bedRank(it).second })),
+            buttons = vm.padButtons.collectAsStateValue(),
+            added = vm.padAdded.collectAsStateValue(),
+            onAdd = { bed, text, priority, minutes -> vm.padAdd(bed, text, priority, minutes) },
+            onUndo = { vm.padUndoLast() },
+            onDismiss = { vm.closePad() },
+        )
     }
 
     if (showResearchCapture) {
