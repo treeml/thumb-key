@@ -22,6 +22,12 @@ import com.nightshift.tracker.data.Shift
 import com.nightshift.tracker.data.ShiftSnapshot
 import com.nightshift.tracker.data.WardRound
 import com.nightshift.tracker.ui.capture.parseCapture
+import com.nightshift.tracker.ui.capture.BedUndo
+import com.nightshift.tracker.ui.capture.CaptureReceipt
+import com.nightshift.tracker.ui.capture.bedLabel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.nightshift.tracker.ui.capture.buildPadButtons
 import com.nightshift.tracker.ui.capture.PAD_JOIN
 import com.nightshift.tracker.ui.capture.PadStep
@@ -508,11 +514,16 @@ class MainViewModel(
 
     // ---- Export / import ----
 
+    /** When the automatic backup last wrote, and whether its latest attempt failed. */
+    val lastAutoBackupAt: StateFlow<Long?> = repo.backup.lastSnapshotAt
+    val autoBackupFailed: StateFlow<Boolean> = repo.backup.lastSnapshotFailed
+
     fun exportBackup(uri: Uri) =
         viewModelScope.launch {
             val result = repo.backup.exportTo(uri)
+            if (result.isSuccess) AppSettings.setLastExportAt(getApplication(), System.currentTimeMillis())
             snackbarHostState.showSnackbar(
-                result.fold({ "Backup exported" }, { "Export failed: ${it.message}" }),
+                result.fold({ "Backup copy saved" }, { "Export failed: ${it.message}" }),
                 duration = SnackbarDuration.Short,
             )
         }
@@ -782,23 +793,43 @@ class MainViewModel(
             // out of your way to type, so it still means "and another one",
             // while pasted text arrives as the single thing it is.
             val lines = raw.split(';').map { it.trim() }.filter { it.isNotBlank() }
+            val madeJobs = mutableListOf<String>()
+            val bedChanges = mutableListOf<BedUndo>()
+            val summaries = mutableListOf<String>()
             for (line in lines) {
                 val parsed = parseCapture(line)
                 if (parsed.isEmpty) continue
-                val target =
-                    if (parsed.bed.isNotBlank()) {
-                        repo.ensureBed(shift.id, parsed.bed, parsed.patient, parsed.mrn)
-                    } else {
-                        // Same patient, next job: keep the details flowing onto
-                        // the bed even when only the first line named it.
-                        current?.let {
-                            if (parsed.patient.isNotBlank() || parsed.mrn.isNotBlank()) {
-                                repo.ensureBed(shift.id, it.label, parsed.patient, parsed.mrn)
-                            } else {
-                                it
-                            }
-                        }
+                val targeted = current
+                // The bed this line writes details onto, if any: the one it
+                // names, or — same patient, next job — the one already
+                // targeted when the line carries a name or an MRN.
+                val writesTo =
+                    when {
+                        parsed.bed.isNotBlank() -> parsed.bed
+                        targeted != null && (parsed.patient.isNotBlank() || parsed.mrn.isNotBlank()) ->
+                            targeted.label
+                        else -> null
                     }
+                // The bed as it stands before this line touches it, read from
+                // the database, so the send can be taken back exactly.
+                val bedBefore =
+                    if (writesTo == null) {
+                        null
+                    } else {
+                        repo.bedDao.forShiftOnce(shift.id)
+                            .firstOrNull { it.label.equals(writesTo.trim(), ignoreCase = true) }
+                    }
+                val target =
+                    if (writesTo != null) {
+                        repo.ensureBed(shift.id, writesTo, parsed.patient, parsed.mrn)
+                    } else {
+                        targeted
+                    }
+                if (writesTo != null && target != null &&
+                    (bedBefore == null || bedBefore.patientName != target.patientName || bedBefore.mrn != target.mrn)
+                ) {
+                    bedChanges += BedUndo(target.id, bedBefore)
+                }
                 if (target != null) {
                     current = target
                     openBedId.value = target.id
@@ -854,7 +885,61 @@ class MainViewModel(
                     parsed.dueAt
                         ?: parsed.timerMinutes?.let { System.currentTimeMillis() + it * 60_000L }
                 if (due != null) repo.setJobTimer(withDetail, due)
+
+                // Where each piece of the line went, in the order it reads.
+                madeJobs += job.id
+                summaries +=
+                    buildList {
+                        add(if (target != null) bedLabel(target.label) else "No bed")
+                        if (parsed.patient.isNotBlank() && keptPatient) add(parsed.patient.trim())
+                        if (parsed.mrn.isNotBlank() && keptMrn) add("MRN " + parsed.mrn.trim())
+                        if (withDetail.team.isNotBlank()) add(withDetail.team)
+                        add(text.lineSequence().firstOrNull().orEmpty().take(60).ifBlank { "(no text)" })
+                        if (due != null) add("due " + receiptTime.format(Date(due)))
+                        if (parsed.priority == 1) add("URGENT")
+                    }.joinToString(" · ")
             }
+
+            if (madeJobs.isNotEmpty()) {
+                val id = System.nanoTime()
+                val more = if (summaries.size > 1) "  (+${summaries.size - 1} more)" else ""
+                captureReceipt.value = CaptureReceipt(id, summaries.first() + more, raw, madeJobs, bedChanges)
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(RECEIPT_MS)
+                    // Only clear the receipt this send put up, not a newer one.
+                    if (captureReceipt.value?.id == id) captureReceipt.value = null
+                }
+            }
+        }
+
+    /** What the last send from the capture bar did, shown briefly with an undo. */
+    val captureReceipt = MutableStateFlow<CaptureReceipt?>(null)
+
+    /**
+     * Takes back the last send, completely.
+     *
+     * The jobs it made are deleted, with their alarms. A bed it created is
+     * removed if nothing else has been put on it since; a bed it only added a
+     * name or an MRN to gets those two fields back as they were. Then the line
+     * goes back into the capture bar exactly as it was typed, so the fix is an
+     * edit and a resend rather than starting again.
+     */
+    fun undoCapture() =
+        viewModelScope.launch {
+            val receipt = captureReceipt.value ?: return@launch
+            captureReceipt.value = null
+            receipt.jobIds.forEach { id -> repo.jobDao.byId(id)?.let { repo.deleteJob(it) } }
+            receipt.beds.forEach { change ->
+                val before = change.before
+                if (before == null) {
+                    repo.bedDao.byId(change.bedId)?.let { bed ->
+                        if (repo.jobDao.forBedOnce(bed.id).isEmpty()) repo.deleteBed(bed)
+                    }
+                } else {
+                    repo.editBed(change.bedId) { it.copy(patientName = before.patientName, mrn = before.mrn) }
+                }
+            }
+            captureSeed.value = receipt.raw
         }
 
     /**
@@ -1187,6 +1272,11 @@ class MainViewModel(
         }
     }
 }
+
+/** How long the capture receipt stays up before it clears itself. */
+private const val RECEIPT_MS = 8_000L
+
+private val receiptTime = SimpleDateFormat("HH:mm", Locale.getDefault())
 
 /** Key for the hand-written handover draft kept on disk, stamped with its shift. */
 private const val DRAFT_HANDOVER = "handover"

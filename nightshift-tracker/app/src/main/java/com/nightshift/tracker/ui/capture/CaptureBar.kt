@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nightshift.tracker.ui.design.Radius
 import com.nightshift.tracker.ui.design.Space
@@ -89,6 +90,9 @@ fun CaptureBar(
     onScan: (String, String) -> Unit = { _, _ -> },
     /** Opens the quick-add pad; the chip is hidden when there is nowhere to open it. */
     onPad: (() -> Unit)? = null,
+    /** Where the last send went, while it is still fresh enough to take back. */
+    receipt: String? = null,
+    onUndoReceipt: () -> Unit = {},
 ) {
     var raw by remember { mutableStateOf("") }
     val parsed = remember(raw) { parseCapture(raw) }
@@ -249,6 +253,25 @@ fun CaptureBar(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
+        // The receipt: which bed, which MRN, what text. Shown the moment the
+        // line is sent, so a number that landed on the wrong bed is seen while
+        // it is still one tap to take back.
+        if (receipt != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                Text(
+                    "Saved: $receipt",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Chip("Undo", SoonYellow, onClick = onUndoReceipt)
+            }
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm),

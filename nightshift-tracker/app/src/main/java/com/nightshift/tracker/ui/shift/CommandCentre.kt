@@ -37,6 +37,7 @@ import com.nightshift.tracker.ui.Screen
 import com.nightshift.tracker.ui.board.BoardItem
 import com.nightshift.tracker.ui.board.boardOrder
 import com.nightshift.tracker.ui.capture.CaptureBar
+import com.nightshift.tracker.ui.components.BackupStatusLine
 import com.nightshift.tracker.ui.capture.bedLabel
 import com.nightshift.tracker.ui.design.NsAction
 import com.nightshift.tracker.ui.design.NsChip
@@ -90,6 +91,7 @@ fun CommandCentre(
     val seed = vm.captureSeed.collectAsStateValue()
     val target = vm.captureTarget.collectAsStateValue()
     val phrases = vm.quickPhrases.collectAsStateValue()
+    val receipt = vm.captureReceipt.collectAsStateValue()
 
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -216,6 +218,7 @@ fun CommandCentre(
                     )
                 }
             }
+            item { BackupStatusLine(vm) }
         }
 
         // The fastest thing in the app should not be one tab away from where
@@ -231,6 +234,8 @@ fun CommandCentre(
             quickPhrases = phrases,
             onScan = { line, body -> vm.captureScan(line, body) },
             onPad = { vm.openPad(target?.label) },
+            receipt = receipt?.summary,
+            onUndoReceipt = { vm.undoCapture() },
         )
     }
 }

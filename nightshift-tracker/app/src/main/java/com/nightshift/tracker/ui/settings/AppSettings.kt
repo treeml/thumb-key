@@ -56,6 +56,19 @@ object AppSettings {
             decodePods(stored).takeIf { it.isNotEmpty() }?.let { pods.value = it }
         }
         lastPod.value = p.getString(KEY_LAST_POD, "").orEmpty()
+        lastExportAt.value = p.getLong(KEY_LAST_EXPORT, 0L)
+    }
+
+    // ---- Backup copies kept outside the app ----
+
+    private const val KEY_LAST_EXPORT = "last_export_at"
+
+    /** When a backup was last saved somewhere the app does not own; 0 = never. */
+    val lastExportAt = MutableStateFlow(0L)
+
+    fun setLastExportAt(context: Context, at: Long) {
+        lastExportAt.value = at
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putLong(KEY_LAST_EXPORT, at).apply()
     }
 
     // ---- Pods ----

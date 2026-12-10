@@ -37,6 +37,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nightshift.tracker.ui.MainViewModel
+import com.nightshift.tracker.ui.components.BackupStatusLine
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.nightshift.tracker.ui.Screen
 import com.nightshift.tracker.ui.handover.shiftIssues
 import com.nightshift.tracker.ui.jobs.collectAsStateValue
@@ -63,6 +69,10 @@ fun EndShiftScreen(vm: MainViewModel) {
     val blockers = issues.filter { it.severity == 1 }
     val notes = issues.filter { it.severity == 2 }
     var armed by remember { mutableStateOf(false) }
+    val exportLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            uri?.let { vm.exportBackup(it) }
+        }
 
     Scaffold(
         containerColor = Ink,
@@ -123,6 +133,44 @@ fun EndShiftScreen(vm: MainViewModel) {
                 items(notes.size) { i -> IssueRow(notes[i].label, notes[i].detail, SoonYellow) }
             }
 
+            // The automatic backups live in the app's own folders, and Android
+            // removes those with the app. The end of a shift is the natural
+            // moment to put one copy somewhere that would survive that.
+            item {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Surface1, RoundedCornerShape(14.dp))
+                        .border(1.dp, Outline, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BackupStatusLine(vm)
+                    Text(
+                        "Automatic backups are kept inside the app and go if the app is " +
+                            "uninstalled. A copy saved to Downloads does not.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .background(Surface2, RoundedCornerShape(14.dp))
+                            .clickable {
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                exportLauncher.launch("nightshift-backup-$stamp.json")
+                            }.padding(14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Save a backup copy outside the app",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
             item {
                 Box(
                     Modifier

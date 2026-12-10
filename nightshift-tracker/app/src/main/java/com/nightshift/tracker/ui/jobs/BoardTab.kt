@@ -114,6 +114,7 @@ fun BoardTab(
     val seed = vm.captureSeed.collectAsStateValue()
     val target = vm.captureTarget.collectAsStateValue()
     val phrases = vm.quickPhrases.collectAsStateValue()
+    val receipt = vm.captureReceipt.collectAsStateValue()
     // Ticks, so the board re-sorts itself as deadlines come round.
     val now = rememberNow()
 
@@ -282,6 +283,8 @@ fun BoardTab(
             quickPhrases = phrases,
             onScan = { line, body -> vm.captureScan(line, body) },
             onPad = { vm.openPad(target?.label) },
+            receipt = receipt?.summary,
+            onUndoReceipt = { vm.undoCapture() },
         )
     }
 

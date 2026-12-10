@@ -5,6 +5,8 @@ import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.InstanceCreator
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -66,11 +68,35 @@ class BackupManager(
     private val kick = Channel<Unit>(Channel.CONFLATED)
     private val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
 
+    /** When the automatic backup last wrote successfully; null if it never has. */
+    val lastSnapshotAt = MutableStateFlow<Long?>(null)
+
+    /**
+     * True when the most recent attempt to write the automatic backup failed.
+     *
+     * A failure here used to be swallowed without a trace, which is the worst
+     * property a backup can have: it would only have been found on the day it
+     * was needed.
+     */
+    val lastSnapshotFailed = MutableStateFlow(false)
+
     init {
         scope.launch(Dispatchers.IO) {
+            // What is already on disk from earlier sessions.
+            lastSnapshotAt.value =
+                runCatching {
+                    backupDirs()
+                        .map { File(it, "nightshift-backup-latest.json") }
+                        .filter { it.exists() }
+                        .maxOfOrNull { it.lastModified() }
+                }.getOrNull()
             for (unused in kick) {
                 delay(1500) // coalesce bursts; CONFLATED channel merges kicks
                 runCatching { writeSnapshot() }
+                    .onSuccess {
+                        lastSnapshotAt.value = System.currentTimeMillis()
+                        lastSnapshotFailed.value = false
+                    }.onFailure { lastSnapshotFailed.value = true }
             }
         }
     }
@@ -212,6 +238,21 @@ class BackupManager(
                 @Suppress("USELESS_ELVIS")
                 val photos: List<Photo> = payload.photos ?: emptyList()
 
+                // Refuse a file that could only make things worse, before
+                // anything is touched. An empty backup restores to an empty
+                // app, and a record without an id is a damaged file.
+                require(
+                    shifts.isNotEmpty() || jobs.isNotEmpty() || reviews.isNotEmpty() ||
+                        rounds.isNotEmpty() || beds.isNotEmpty() || procedures.isNotEmpty() ||
+                        learning.isNotEmpty() || photos.isNotEmpty(),
+                ) { "This backup file has nothing in it" }
+                require(
+                    shifts.all { it.id.isNotBlank() } && jobs.all { it.id.isNotBlank() } &&
+                        reviews.all { it.id.isNotBlank() } && rounds.all { it.id.isNotBlank() } &&
+                        beds.all { it.id.isNotBlank() } && procedures.all { it.id.isNotBlank() } &&
+                        learning.all { it.id.isNotBlank() } && photos.all { it.id.isNotBlank() },
+                ) { "This backup file is damaged (a record has no id)" }
+
                 // Safety net before we touch anything.
                 for (dir in backupDirs()) {
                     atomicWrite(
@@ -220,25 +261,34 @@ class BackupManager(
                     )
                 }
 
-                db.runInTransaction {
-                    // runInTransaction is not suspend-friendly; use raw deletes.
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM photos")
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM learning_items")
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM procedures")
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM beds")
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM ward_rounds")
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM reviews")
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM jobs")
-                    db.openHelper.writableDatabase.execSQL("DELETE FROM shifts")
+                // All or nothing.
+                //
+                // The clear-out used to be one transaction and the refill a
+                // run of separate writes after it. A restore that failed part
+                // way — one bad record was enough — therefore left the app
+                // emptied and partly refilled, with the safety copy above as
+                // the only way back. Both halves are one transaction now: if
+                // anything in it throws, the database is exactly as it was
+                // before the restore was started.
+                db.withTransaction {
+                    val raw = db.openHelper.writableDatabase
+                    raw.execSQL("DELETE FROM photos")
+                    raw.execSQL("DELETE FROM learning_items")
+                    raw.execSQL("DELETE FROM procedures")
+                    raw.execSQL("DELETE FROM beds")
+                    raw.execSQL("DELETE FROM ward_rounds")
+                    raw.execSQL("DELETE FROM reviews")
+                    raw.execSQL("DELETE FROM jobs")
+                    raw.execSQL("DELETE FROM shifts")
+                    shifts.forEach { db.shiftDao().upsert(it) }
+                    jobs.forEach { db.jobDao().upsert(it) }
+                    reviews.forEach { db.reviewDao().upsert(it) }
+                    beds.forEach { db.bedDao().upsert(it) }
+                    rounds.forEach { db.wardRoundDao().upsert(it) }
+                    procedures.forEach { db.procedureDao().upsert(it) }
+                    learning.forEach { db.learningDao().upsert(it) }
+                    photos.forEach { db.photoDao().upsert(it) }
                 }
-                shifts.forEach { db.shiftDao().upsert(it) }
-                jobs.forEach { db.jobDao().upsert(it) }
-                reviews.forEach { db.reviewDao().upsert(it) }
-                beds.forEach { db.bedDao().upsert(it) }
-                rounds.forEach { db.wardRoundDao().upsert(it) }
-                procedures.forEach { db.procedureDao().upsert(it) }
-                learning.forEach { db.learningDao().upsert(it) }
-                photos.forEach { db.photoDao().upsert(it) }
                 scheduleBackup()
                 "Restored ${shifts.size} shifts, ${jobs.size} jobs, ${reviews.size} reviews, " +
                     "${rounds.size} rounds, ${procedures.size} procedures, ${learning.size} questions"

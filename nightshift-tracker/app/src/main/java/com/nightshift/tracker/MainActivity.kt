@@ -54,6 +54,7 @@ import com.nightshift.tracker.ui.theme.Ink
 import com.nightshift.tracker.ui.theme.NightshiftTheme
 import com.nightshift.tracker.ui.theme.Surface2
 import com.nightshift.tracker.ui.theme.TextSecondary
+import com.nightshift.tracker.ui.components.BackupStatusLine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -138,6 +139,8 @@ private fun HomeShell(vm: MainViewModel) {
         containerColor = Ink,
         snackbarHost = { SnackbarHost(vm.snackbarHostState) },
         bottomBar = {
+            Column(Modifier.fillMaxWidth().background(Ink)) {
+            BackupStatusLine(vm, Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier =
@@ -161,6 +164,7 @@ private fun HomeShell(vm: MainViewModel) {
                 ) {
                     importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 }
+            }
             }
         },
     ) { padding ->
