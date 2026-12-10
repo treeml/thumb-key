@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The camera app is handed a URI for one file at a time inside these
+  directories. Nothing else in the app's storage is reachable through the
+  provider.
+
+  Both roots are declared because photos moved: new ones go to the app's
+  external files directory, which the Files app can browse, and older ones are
+  still in internal storage. Either way it is the app's own folder — not the
+  camera roll, never MediaStore, not visible to the gallery or to other apps.
+-->
+<paths>
+    <external-files-path
+        name="clinical_photos_external"
+        path="photos/" />
+    <files-path
+        name="clinical_photos"
+        path="photos/" />
+</paths>
