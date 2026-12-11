@@ -261,6 +261,8 @@ fun JobDetailScreen(
                 }
             }
 
+            if (job.aiJson != null) AiJobSection(job, vm)
+
             TeamSection(vm = vm, selected = job.team, onSelect = { vm.setJobTeam(job.id, it) })
 
             SectionLabel("PRIORITY")

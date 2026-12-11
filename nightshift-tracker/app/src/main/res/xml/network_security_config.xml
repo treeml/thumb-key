@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only HTTPS, only to the Claude API, only with the system's certificate
+  authorities. No user-installed CAs, so a proxy certificate on the phone
+  cannot read the traffic. Android's config can't refuse every other host
+  outright, so the import client also hard-codes api.anthropic.com and checks
+  it before every call; nothing else in the app opens a connection.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">api.anthropic.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

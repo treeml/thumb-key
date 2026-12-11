@@ -1,0 +1,471 @@
+package com.nightshift.tracker.ui.jobs
+
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.nightshift.tracker.ai.ImportResult
+import com.nightshift.tracker.ai.PLACEHOLDER
+import com.nightshift.tracker.data.Job
+import com.nightshift.tracker.data.PhotoStore
+import com.nightshift.tracker.ui.capture.TextScan
+import com.nightshift.tracker.ui.MainViewModel
+import com.nightshift.tracker.ui.design.NsAction
+import com.nightshift.tracker.ui.design.NsChip
+import com.nightshift.tracker.ui.design.Radius
+import com.nightshift.tracker.ui.design.SectionLabel
+import com.nightshift.tracker.ui.design.Space
+import com.nightshift.tracker.ui.theme.Accent
+import com.nightshift.tracker.ui.theme.Ink
+import com.nightshift.tracker.ui.theme.SoonYellow
+import com.nightshift.tracker.ui.theme.Surface1
+import com.nightshift.tracker.ui.theme.TextSecondary
+import com.nightshift.tracker.ui.theme.UrgentRed
+
+private fun whenLabel(w: String?): String =
+    when (w) {
+        "now" -> "now"
+        "within_1h" -> "within 1h"
+        "before_handover" -> "before handover"
+        else -> ""
+    }
+
+/**
+ * The review screen: the one place text can leave the phone from.
+ *
+ * Shows exactly what will be sent, with every placeholder in colour. Tap a
+ * word to blank it; tap a placeholder to see, on this phone only, what it
+ * hides. Send stays disabled while the leak check finds anything.
+ */
+@Composable
+fun ImportReviewDialog(vm: MainViewModel) {
+    val draft = vm.importDraft.collectAsStateValue() ?: return
+    var reveal by remember(draft.scrubbed) { mutableStateOf<String?>(null) }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val leaks = draft.leaks
+    val id = draft.identity
+
+    Dialog(
+        onDismissRequest = { vm.cancelImport() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(color = Ink, modifier = Modifier.fillMaxSize()) {
+            Column(
+                Modifier.fillMaxSize().padding(Space.lg),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                Text("Check before sending", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "${draft.removed} items removed. Tap a word to blank it. Tap a coloured " +
+                        "placeholder to see what it hides (shown on this phone only).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+
+                SectionLabel("STAYS ON THIS PHONE")
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    LocalField("Initials", id.initials, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(initials = it.uppercase())) }
+                    LocalField("MRN", id.mrn, Modifier.weight(1.6f), numeric = true) { vm.editImportIdentity(id.copy(mrn = it.filter(Char::isDigit))) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    LocalField("Ward", id.ward, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(ward = it.uppercase())) }
+                    LocalField("Bed", id.bed, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(bed = it.uppercase())) }
+                    LocalField("Age", id.age, Modifier.weight(1f), numeric = true) { vm.editImportIdentity(id.copy(age = it.filter(Char::isDigit))) }
+                }
+
+                SectionLabel("WILL BE SENT TO CLAUDE", tone = Accent)
+                val annotated =
+                    remember(draft.text) {
+                        buildAnnotatedString {
+                            append(draft.text)
+                            PLACEHOLDER.findAll(draft.text).forEach {
+                                addStyle(
+                                    SpanStyle(color = Accent, background = Accent.copy(alpha = 0.15f), fontWeight = FontWeight.Bold),
+                                    it.range.first,
+                                    it.range.last + 1,
+                                )
+                            }
+                        }
+                    }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Surface1, RoundedCornerShape(Radius.md))
+                        .padding(Space.md)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        annotated,
+                        style = MaterialTheme.typography.bodyLarge,
+                        onTextLayout = { layout = it },
+                        modifier =
+                            Modifier.pointerInput(draft.text) {
+                                detectTapGestures { pos ->
+                                    val l = layout ?: return@detectTapGestures
+                                    val offset = l.getOffsetForPosition(pos)
+                                    val hit = PLACEHOLDER.findAll(draft.text).firstOrNull { offset in it.range }
+                                    if (hit != null) {
+                                        reveal = "${hit.value} = " + (draft.scrubbed.placeholders[hit.value] ?: "blanked by you")
+                                    } else {
+                                        reveal = null
+                                        vm.blankImportWord(offset)
+                                    }
+                                }
+                            },
+                    )
+                }
+                reveal?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = SoonYellow)
+                }
+                if (leaks.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(UrgentRed.copy(alpha = 0.15f), RoundedCornerShape(Radius.sm))
+                            .padding(Space.sm),
+                    ) {
+                        Text("Blocked. Blank these first:", color = UrgentRed, style = MaterialTheme.typography.titleSmall)
+                        leaks.forEach { Text("• $it", color = UrgentRed, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                }
+                if (!vm.hasImportKey()) {
+                    Text(
+                        "No API key yet (Settings). Send will save the job as AI pending and nothing goes out.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SoonYellow,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                    NsAction("Cancel", { vm.cancelImport() }, modifier = Modifier.weight(1f))
+                    NsAction(
+                        "Send",
+                        { vm.sendImport() },
+                        modifier = Modifier.weight(1f),
+                        tone = Accent,
+                        filled = true,
+                        enabled = leaks.isEmpty(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalField(
+    label: String,
+    value: String,
+    modifier: Modifier,
+    numeric: Boolean = false,
+    onChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
+        modifier = modifier,
+    )
+}
+
+/** Under a job row on the board: pending/retry, escalate banner, red flags, workup. */
+@Composable
+fun AiCardLines(
+    job: Job,
+    vm: MainViewModel,
+    expanded: Boolean,
+) {
+    val importing = vm.importing.collectAsStateValue()
+    val r = remember(job.aiJson) { ImportResult.fromJson(job.aiJson) } ?: return
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (job.id in importing) {
+            Text("Sorting with Claude…", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        } else if (job.aiPending) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                NsChip("AI PENDING", SoonYellow, strong = true)
+                NsAction("Retry", { vm.retryImport(job) }, tone = SoonYellow)
+            }
+        }
+        if (!r.sorted) return@Column
+        if (r.escalate_now == true) EscalateBanner()
+        r.red_flags?.takeIf { it.isNotEmpty() }?.let {
+            Text(
+                "Red flags: " + it.joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = UrgentRed,
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
+            )
+        }
+        val steps = r.workup.orEmpty()
+        val done = r.done.orEmpty().toSet()
+        if (steps.isNotEmpty()) {
+            if (expanded) {
+                steps.forEachIndexed { i, s -> WorkupRow(s.step.orEmpty(), whenLabel(s.`when`), i in done) { vm.toggleWorkupStep(job, i) } }
+            } else {
+                // One line: the next step still to do, tickable, and the count.
+                val next = steps.indices.firstOrNull { it !in done }
+                if (next != null) {
+                    WorkupRow(steps[next].step.orEmpty(), "${done.size}/${steps.size}", false) { vm.toggleWorkupStep(job, next) }
+                } else {
+                    Text("Workup done (${steps.size}/${steps.size})", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EscalateBanner() {
+    Text(
+        "ESCALATE NOW: call the reg / MET before you walk over",
+        style = MaterialTheme.typography.labelLarge,
+        color = UrgentRed,
+        fontWeight = FontWeight.Bold,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(UrgentRed.copy(alpha = 0.18f), RoundedCornerShape(Radius.sm))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun WorkupRow(
+    step: String,
+    tag: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 2.dp),
+    ) {
+        Icon(
+            if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+            contentDescription = if (checked) "Done" else "Not done",
+            tint = if (checked) Accent else TextSecondary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            step,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (checked) TextSecondary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        if (tag.isNotBlank()) Text(tag, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+    }
+}
+
+/** Everything the import knows, on the job's own screen. */
+@Composable
+fun AiJobSection(
+    job: Job,
+    vm: MainViewModel,
+) {
+    val importing = vm.importing.collectAsStateValue()
+    val r = remember(job.aiJson) { ImportResult.fromJson(job.aiJson) } ?: return
+    var showSource by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+        SectionLabel("FROM PHOTO", tone = Accent)
+        if (job.id in importing) {
+            Text("Sorting with Claude…", color = TextSecondary)
+        } else if (job.aiPending) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                NsChip("AI PENDING", SoonYellow, strong = true)
+                NsAction("Retry", { vm.retryImport(job) }, tone = SoonYellow)
+            }
+        }
+        r.local?.let { l ->
+            val who = listOfNotNull(l.initials, l.mrn?.let { "MRN $it" }, l.age?.takeIf { it.isNotBlank() }?.let { "${it}yo" })
+                .filter { it.isNotBlank() }
+            if (who.isNotEmpty()) Text(who.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        }
+        if (r.sorted) {
+            if (r.escalate_now == true) EscalateBanner()
+            r.priority_reason?.takeIf { it.isNotBlank() }?.let { Text("${r.priority?.uppercase()}: $it", style = MaterialTheme.typography.bodyMedium) }
+            Bullets("RED FLAGS", r.red_flags, UrgentRed)
+            val steps = r.workup.orEmpty()
+            if (steps.isNotEmpty()) {
+                SectionLabel("WORKUP")
+                val done = r.done.orEmpty().toSet()
+                steps.forEachIndexed { i, s ->
+                    Column {
+                        WorkupRow(s.step.orEmpty(), whenLabel(s.`when`), i in done) { vm.toggleWorkupStep(job, i) }
+                        s.why?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.padding(start = 24.dp))
+                        }
+                    }
+                }
+            }
+            Bullets("ASK THE NURSE", r.questions_to_ask)
+            Bullets("NOT IN THE TEXT", r.missing_info)
+            r.patient?.let { p ->
+                val lines =
+                    listOfNotNull(
+                        listOfNotNull(p.age, p.sex, p.team).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() },
+                        p.issue?.takeIf { it.isNotBlank() }?.let { "Issue: $it" },
+                        p.obs?.takeIf { it.isNotBlank() }?.let { "Obs: $it" },
+                        p.background?.takeIf { it.isNotEmpty() }?.let { "Bg: " + it.joinToString(", ") },
+                        p.results?.takeIf { it.isNotEmpty() }?.let { "Results: " + it.joinToString(", ") },
+                        p.relevant_meds?.takeIf { it.isNotEmpty() }?.let { "Meds: " + it.joinToString(", ") },
+                    )
+                if (lines.isNotEmpty()) Bullets("PATIENT", lines)
+            }
+            Text(
+                "Confidence ${r.confidence ?: "?"} · ${r.model ?: ""}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+        }
+        job.aiSource?.let { src ->
+            NsAction(if (showSource) "Hide what was sent" else "Show what was sent", { showSource = !showSource })
+            if (showSource) Text(src, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun Bullets(
+    title: String,
+    items: List<String>?,
+    tone: androidx.compose.ui.graphics.Color? = null,
+) {
+    if (items.isNullOrEmpty()) return
+    SectionLabel(title, tone = tone ?: TextSecondary)
+    items.forEach {
+        Text("• $it", style = MaterialTheme.typography.bodyMedium, color = tone ?: MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+/**
+ * The board's "AI import" button: camera or gallery, then on-device OCR, then
+ * the review screen. Nothing leaves the phone from here; only Send on the
+ * review screen does that.
+ */
+@Composable
+fun AiImportButton(vm: MainViewModel) {
+    val context = LocalContext.current
+    var choose by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<String?>(null) }
+
+    fun read(uri: android.net.Uri, cameraFile: String?) {
+        TextScan.read(
+            context = context,
+            uri = uri,
+            onDone = { text ->
+                if (text.isBlank()) {
+                    cameraFile?.let { runCatching { PhotoStore.file(context, it).delete() } }
+                    Toast.makeText(context, "Couldn't read any text", Toast.LENGTH_SHORT).show()
+                } else {
+                    vm.startImport(text, cameraFile)
+                }
+            },
+            onError = { message ->
+                cameraFile?.let { runCatching { PhotoStore.file(context, it).delete() } }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+
+    val camera =
+        rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+            val name = pending
+            pending = null
+            if (name == null) return@rememberLauncherForActivityResult
+            if (!taken) {
+                runCatching { PhotoStore.file(context, name).delete() }
+                return@rememberLauncherForActivityResult
+            }
+            read(PhotoStore.uriFor(context, name), name)
+        }
+    val gallery =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) read(uri, null)
+        }
+
+    NsAction(
+        label = "AI import",
+        onClick = { choose = true },
+        icon = Icons.Filled.AutoAwesome,
+        tone = Accent,
+    )
+    if (choose) {
+        AlertDialog(
+            onDismissRequest = { choose = false },
+            title = { Text("Import from a photo") },
+            text = {
+                Text(
+                    "The text is read on this phone. You check what would be sent before anything goes to Claude." +
+                        if (vm.hasImportKey()) "" else "\n\nNo API key yet: add one in Settings, AI IMPORT.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    choose = false
+                    val name = "scan-" + PhotoStore.newFileName()
+                    pending = name
+                    runCatching { camera.launch(PhotoStore.uriFor(context, name)) }
+                        .onFailure {
+                            pending = null
+                            Toast.makeText(context, "No camera on this phone", Toast.LENGTH_SHORT).show()
+                        }
+                }) { Text("Camera") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    choose = false
+                    gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }) { Text("Gallery") }
+            },
+        )
+    }
+}

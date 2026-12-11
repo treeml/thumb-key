@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -158,6 +160,8 @@ fun BoardTab(
             )
     val loose = if (watchOnly || focused != null) emptyList() else grouped[""].orEmpty()
 
+    ImportReviewDialog(vm)
+
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(
@@ -169,7 +173,7 @@ fun BoardTab(
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(Space.sm),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 4.dp),
+                        modifier = Modifier.padding(bottom = 4.dp).horizontalScroll(rememberScrollState()),
                     ) {
                         NsAction(
                             label = "Review",
@@ -177,6 +181,7 @@ fun BoardTab(
                             icon = Icons.Filled.Add,
                             tone = Accent,
                         )
+                        AiImportButton(vm)
                         NsAction(
                             label = if (expanded) "Full text" else "One line",
                             onClick = { AppSettings.setExpandRows(context, !expanded) },
@@ -563,6 +568,9 @@ private fun BoardRow(
         // Pushing a blown timer out used to take five taps through the detail
         // screen and a dialog. It is the single most common thing you do to an
         // overdue job, and only overdue rows carry the cost of showing it.
+        if (item is BoardItem.JobItem && item.job.aiJson != null) {
+            AiCardLines(item.job, vm, expanded)
+        }
         if (overdue && item is BoardItem.JobItem) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(Space.sm),

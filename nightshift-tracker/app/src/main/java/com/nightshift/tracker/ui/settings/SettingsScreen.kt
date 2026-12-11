@@ -165,6 +165,9 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
             }
 
+            item { SectionLabel("AI IMPORT") }
+            item { AiImportSettings() }
+
             item { SectionLabel("YOUR DATA") }
             item {
                 Text(

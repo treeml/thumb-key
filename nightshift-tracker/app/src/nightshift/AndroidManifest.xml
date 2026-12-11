@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Nightshift: network access for photo import, and nothing else.
+         The only code that connects is ai/ImportClient, fixed to
+         api.anthropic.com, and only after you press Send on the review screen.
+         res/xml/network_security_config.xml allows HTTPS with system CAs only. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+</manifest>

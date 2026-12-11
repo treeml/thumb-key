@@ -30,7 +30,15 @@ android {
     productFlavors {
         create("nightshift") {
             dimension = "app"
-            resValue("string", "app_name", "Nightshift")
+            // -PaiTest builds a separate test app ("Nightshift AI test") that
+            // installs beside the real one with its own empty database, so a
+            // test build can never migrate or touch live shift data.
+            if (project.hasProperty("aiTest")) {
+                applicationIdSuffix = ".aitest"
+                resValue("string", "app_name", "Nightshift AI test")
+            } else {
+                resValue("string", "app_name", "Nightshift")
+            }
             buildConfigField("boolean", "URO", "false")
         }
         create("uroday") {
@@ -105,8 +113,9 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
 
     // On-device text recognition. The BUNDLED artifact ships the Latin model
-    // inside the APK rather than fetching it from Play Services, which is the
-    // whole point: Nightshift has no INTERNET permission at all, so a model
-    // that needed downloading could never work there.
+    // inside the APK rather than fetching it from Play Services, so reading a
+    // photo never needs the network: the photo and its text stay on the phone.
     implementation("com.google.mlkit:text-recognition:16.0.1")
+
+    testImplementation("junit:junit:4.13.2")
 }

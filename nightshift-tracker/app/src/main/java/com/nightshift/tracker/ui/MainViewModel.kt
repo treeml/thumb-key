@@ -11,6 +11,23 @@ import com.nightshift.tracker.NightshiftApp
 import com.nightshift.tracker.ai.AiFactory
 import com.nightshift.tracker.ai.AiPrefs
 import com.nightshift.tracker.ai.deidentify
+import com.nightshift.tracker.ai.ImportClient
+import com.nightshift.tracker.ai.ImportPrefs
+import com.nightshift.tracker.ai.ImportResult
+import com.nightshift.tracker.ai.LocalFields
+import com.nightshift.tracker.ai.LocalIdentity
+import com.nightshift.tracker.ai.PLACEHOLDER
+import com.nightshift.tracker.ai.Scrubbed
+import com.nightshift.tracker.ai.blankWordAt
+import com.nightshift.tracker.ai.importUserMessage
+import com.nightshift.tracker.ai.inventedPlaceholders
+import com.nightshift.tracker.ai.leakCheck
+import com.nightshift.tracker.ai.parseIdentity
+import com.nightshift.tracker.ai.reidentified
+import com.nightshift.tracker.ai.reidentify
+import com.nightshift.tracker.ai.scrubForImport
+import com.nightshift.tracker.data.PhotoStore
+import com.nightshift.tracker.ui.capture.scanToTaskText
 import com.nightshift.tracker.data.Bed
 import com.nightshift.tracker.data.Job
 import com.nightshift.tracker.data.LearningItem
@@ -996,6 +1013,191 @@ class MainViewModel(
             )
             bumpGeneration()
         }
+
+    // ---- Photo import (AI) ----
+    //
+    // Photo -> OCR -> local parse -> rules scrub -> leak check -> review screen
+    // -> Claude -> job. Everything up to Send happens on the phone. The draft,
+    // including the map of what each placeholder hides, lives only in this
+    // StateFlow and is dropped the moment Send or Cancel is pressed.
+
+    /** What the review screen shows. Memory only; never written anywhere. */
+    data class ImportDraft(
+        val scrubbed: Scrubbed,
+        /** The exact text that will be sent, after any taps to blank words. */
+        val text: String,
+        /** Initials, MRN, ward, bed and age as read; editable before saving. */
+        val identity: LocalIdentity,
+        /** The camera file, kept only when the keep-photo setting is on. */
+        val photoName: String?,
+    ) {
+        val leaks: List<String> get() = leakCheck(text, identity)
+        val removed: Int get() = PLACEHOLDER.findAll(text).count()
+    }
+
+    val importDraft = MutableStateFlow<ImportDraft?>(null)
+
+    /** Jobs whose Claude call is in flight right now, for the card's spinner. */
+    val importing = MutableStateFlow<Set<String>>(emptySet())
+
+    fun hasImportKey(): Boolean = ImportPrefs.hasKey(getApplication())
+
+    fun setImportKey(value: String) = ImportPrefs.setApiKey(getApplication(), value)
+
+    fun startImport(ocr: String, photoName: String?) {
+        val app = getApplication<Application>()
+        val identity = parseIdentity(ocr, ImportPrefs.mrnDigits(app))
+        val body = scanToTaskText(ocr).ifBlank { ocr }
+        val scrubbed = scrubForImport(body, identity)
+        importDraft.value = ImportDraft(scrubbed, scrubbed.text, identity, photoName)
+    }
+
+    fun blankImportWord(offset: Int) {
+        importDraft.value = importDraft.value?.let { it.copy(text = blankWordAt(it.text, offset)) }
+    }
+
+    fun editImportIdentity(identity: LocalIdentity) {
+        importDraft.value = importDraft.value?.copy(identity = identity)
+    }
+
+    fun cancelImport() {
+        val draft = importDraft.value ?: return
+        importDraft.value = null
+        draft.photoName?.let { runCatching { PhotoStore.file(getApplication(), it).delete() } }
+    }
+
+    fun sendImport() =
+        viewModelScope.launch {
+            val draft = importDraft.value ?: return@launch
+            // Fail closed: the button is disabled too, but check again here.
+            if (draft.leaks.isNotEmpty()) return@launch
+            val shift = activeShift.value ?: return@launch
+            importDraft.value = null
+            val app = getApplication<Application>()
+            val id = draft.identity
+
+            // File the patient on a bed the same way a scanned label is filed.
+            val location =
+                when {
+                    id.bed.isNotBlank() && id.ward.isNotBlank() -> "b${id.bed}w${id.ward}"
+                    id.bed.isNotBlank() -> "b${id.bed}"
+                    else -> ""
+                }
+            val target =
+                if (location.isNotBlank()) {
+                    val parsed = parseCapture(listOf(location, id.initials, id.mrn).filter { it.isNotBlank() }.joinToString(" "))
+                    if (parsed.bed.isNotBlank()) repo.ensureBed(shift.id, parsed.bed, parsed.patient, parsed.mrn) else null
+                } else {
+                    null
+                }
+            if (target != null) openBedId.value = target.id
+            val local = LocalFields(id.initials, id.mrn, id.ward, id.bed, id.age)
+
+            val job = repo.addJob(shift.id)
+            repo.updateJob(
+                withTeam(
+                    job.copy(
+                        text = pendingImportText(local, target != null, draft.text),
+                        bedId = target?.id,
+                        bed = target?.label.orEmpty(),
+                        aiPending = true,
+                        aiSource = draft.text,
+                        aiJson = ImportResult(local = local).toJson(),
+                    ),
+                ),
+            )
+            if (ImportPrefs.keepPhoto(app)) {
+                draft.photoName?.let { repo.addPhoto(job.id, it) }
+            } else {
+                draft.photoName?.let { runCatching { PhotoStore.file(app, it).delete() } }
+            }
+            bumpGeneration()
+            runImport(job.id)
+        }
+
+    fun retryImport(job: Job) = viewModelScope.launch { runImport(job.id) }
+
+    fun toggleWorkupStep(job: Job, index: Int) =
+        viewModelScope.launch {
+            val current = repo.jobDao.byId(job.id) ?: return@launch
+            val result = ImportResult.fromJson(current.aiJson) ?: return@launch
+            val done = result.done.orEmpty().toMutableSet()
+            if (!done.add(index)) done.remove(index)
+            repo.updateJob(current.copy(aiJson = result.copy(done = done.sorted()).toJson()))
+        }
+
+    /** Usable without Claude: who it is, then the approved text with initials and MRN back in. */
+    private fun pendingImportText(local: LocalFields, onBed: Boolean, approved: String): String {
+        val who =
+            if (onBed) {
+                listOfNotNull(local.age?.takeIf { it.isNotBlank() }?.let { "${it}yo" })
+            } else {
+                listOfNotNull(local.initials, local.mrn, local.age?.takeIf { it.isNotBlank() }?.let { "${it}yo" })
+                    .filter { it.isNotBlank() }
+            }
+        val body = reidentify(approved, local.initials.orEmpty(), local.mrn.orEmpty())
+        return (who.joinToString(" ") + "\n" + body).trim()
+    }
+
+    private suspend fun runImport(jobId: String) {
+        if (jobId in importing.value) return
+        val app = getApplication<Application>()
+        val job = repo.jobDao.byId(jobId) ?: return
+        val source = job.aiSource ?: return
+        val stored = ImportResult.fromJson(job.aiJson)
+        val local = stored?.local ?: LocalFields()
+        val pod = repo.shiftDao.byId(job.shiftId)?.pod.orEmpty()
+        importing.value = importing.value + jobId
+        val result =
+            try {
+                ImportClient.import(
+                    apiKey = ImportPrefs.apiKey(app),
+                    model = ImportPrefs.model(app),
+                    userMessage = importUserMessage(importClock.format(Date()), pod, source),
+                )
+            } finally {
+                importing.value = importing.value - jobId
+            }
+        // Read again: the job may have been edited, completed or deleted meanwhile.
+        val current = repo.jobDao.byId(jobId) ?: return
+        result
+            .onSuccess { raw ->
+                val invented = inventedPlaceholders(source, raw)
+                val sorted = raw.reidentified(local.initials.orEmpty(), local.mrn.orEmpty()).copy(local = local)
+                val who =
+                    if (current.bedId == null) {
+                        listOfNotNull(local.initials, local.mrn).filter { it.isNotBlank() }.joinToString(" ")
+                    } else {
+                        ""
+                    }
+                val text = (who + " " + sorted.summary.orEmpty()).trim()
+                repo.updateJob(
+                    current.copy(
+                        text = text,
+                        priority = sorted.priorityLevel,
+                        aiJson = sorted.toJson(),
+                        aiPending = false,
+                    ),
+                )
+                when {
+                    invented.isNotEmpty() ->
+                        snackbarHostState.showSnackbar(
+                            "Check this job: the reply named ${invented.joinToString()} which wasn't in the photo.",
+                            duration = SnackbarDuration.Long,
+                        )
+                    sorted.escalate_now == true ->
+                        snackbarHostState.showSnackbar("Escalate now: $text", duration = SnackbarDuration.Long)
+                }
+            }.onFailure { e ->
+                repo.updateJob(current.copy(aiPending = true))
+                snackbarHostState.showSnackbar(
+                    "Saved as AI pending. ${e.message ?: "Import failed."} Tap Retry on the job.",
+                    duration = SnackbarDuration.Long,
+                )
+            }
+    }
+
+    private val importClock = SimpleDateFormat("HH:mm", Locale.getDefault())
 
     fun openJob(job: Job) {
         screen.value = Screen.JobDetail(job.id)

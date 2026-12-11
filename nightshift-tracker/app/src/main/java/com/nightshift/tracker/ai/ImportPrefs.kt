@@ -1,0 +1,94 @@
+package com.nightshift.tracker.ai
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Settings for photo import, and the API key.
+ *
+ * The key is encrypted with an AES-GCM key that lives in the Android Keystore
+ * and never leaves it. Only the ciphertext is written to this app's private
+ * preferences, which are excluded from Android backup (allowBackup=false and
+ * the data extraction rules), and the key is never logged, exported or put in
+ * the JSON backup.
+ */
+object ImportPrefs {
+    private const val FILE = "ai_import"
+    private const val KEY_CIPHER = "api_key_enc"
+    private const val KEY_MODEL = "model"
+    private const val KEY_MRN_MIN = "mrn_min"
+    private const val KEY_MRN_MAX = "mrn_max"
+    private const val KEY_KEEP_PHOTO = "keep_photo"
+    private const val ALIAS = "nightshift_api_key"
+
+    private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun model(context: Context): String =
+        prefs(context).getString(KEY_MODEL, null)?.takeIf { it in IMPORT_MODELS } ?: DEFAULT_IMPORT_MODEL
+
+    fun setModel(context: Context, model: String) = prefs(context).edit().putString(KEY_MODEL, model).apply()
+
+    fun mrnDigits(context: Context): IntRange {
+        val p = prefs(context)
+        val min = p.getInt(KEY_MRN_MIN, 6).coerceIn(4, 12)
+        val max = p.getInt(KEY_MRN_MAX, 10).coerceIn(min, 12)
+        return min..max
+    }
+
+    fun setMrnDigits(context: Context, range: IntRange) =
+        prefs(context).edit().putInt(KEY_MRN_MIN, range.first).putInt(KEY_MRN_MAX, range.last).apply()
+
+    fun keepPhoto(context: Context): Boolean = prefs(context).getBoolean(KEY_KEEP_PHOTO, false)
+
+    fun setKeepPhoto(context: Context, keep: Boolean) = prefs(context).edit().putBoolean(KEY_KEEP_PHOTO, keep).apply()
+
+    fun hasKey(context: Context): Boolean = prefs(context).contains(KEY_CIPHER)
+
+    fun setApiKey(context: Context, value: String) {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            prefs(context).edit().remove(KEY_CIPHER).apply()
+            return
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val sealed = cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
+        val stored = b64(cipher.iv) + ":" + b64(sealed)
+        prefs(context).edit().putString(KEY_CIPHER, stored).apply()
+    }
+
+    /** Blank when not set or when it can't be decrypted (e.g. after a restore). */
+    fun apiKey(context: Context): String {
+        val stored = prefs(context).getString(KEY_CIPHER, null) ?: return ""
+        return runCatching {
+            val (iv, sealed) = stored.split(':').map { Base64.decode(it, Base64.NO_WRAP) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(sealed), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+
+    private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec
+                .Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+}

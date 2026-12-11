@@ -2,7 +2,8 @@
 
 Native Android app for managing hospital shifts, built for an Australian
 JMO. Kotlin + Jetpack Compose + Room. Everything is stored locally on the
-device — the app requests **no network permission at all**.
+device. The only network use is the opt-in Claude feature in each flavor,
+which sends nothing until you press Send on its review screen.
 
 One codebase, two apps (Gradle product flavors), installable side by side:
 
@@ -37,8 +38,24 @@ leave the device. The model is instructed to reformat only — never to add
 clinical content — and the tidied text must be explicitly confirmed as
 read before it can be copied or emailed.
 
-Only the **UroDay** flavor declares `INTERNET`. The Nightshift APK has no
-network permission and no API client compiled into it at all.
+Both flavors declare `INTERNET`, for their one opt-in Claude feature each
+(note tidying in UroDay, AI import on the board in Nightshift). Cleartext is
+off, only system CAs are trusted, and the import client refuses any host
+but `api.anthropic.com`.
+
+### AI import (board, "AI import" button)
+
+Photo (camera or gallery) → ML Kit OCR on the phone → rules scrub on the
+phone (MRN, name, DOB, dates, phones, addresses, Medicare/IHI, ward/bed,
+staff and family names become placeholders) → **review screen** showing
+exactly what will be sent, with a leak check that blocks Send → Claude
+(structured JSON: summary, priority, red flags, workup, questions) → job
+filed on the bed, with initials and MRN put back on the phone. Without a
+key, or offline, the job is saved as "AI pending" with a Retry button.
+The key is set in Settings → AI IMPORT and stored with Android Keystore.
+
+Test build that installs beside the real app with its own empty data:
+`./gradlew assembleNightshiftRelease -PaiTest` (app name "Nightshift AI test").
 
 ## Why this exists
 

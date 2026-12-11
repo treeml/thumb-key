@@ -104,6 +104,16 @@ data class Job(
     val handover: Boolean = false,
     /** Which of the shift's teams this belongs to. Blank = not assigned. */
     val team: String = "",
+    /**
+     * Photo import: what Claude made of the job (summary, red flags, workup,
+     * ticks), as ImportResult JSON with initials and MRN already put back.
+     * Null for every job not imported from a photo.
+     */
+    val aiJson: String? = null,
+    /** Photo import that has not been sorted yet: no key, no signal, or a bad reply. */
+    val aiPending: Boolean = false,
+    /** The scrubbed text that was approved on the review screen, kept so Retry can resend it. */
+    val aiSource: String? = null,
 )
 
 @Entity(

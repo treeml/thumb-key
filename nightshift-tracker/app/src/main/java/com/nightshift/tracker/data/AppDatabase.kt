@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LearningItem::class,
         Photo::class,
     ],
-    version = 12,
+    version = 13,
     // Off deliberately: KSP args are global rather than per-flavor, so two
     // flavors exporting schemas in one build race on the same file. Room still
     // validates the hand-written migrations against the entities at runtime.
@@ -188,13 +188,52 @@ abstract class AppDatabase : RoomDatabase() {
                 }
             }
 
+        // v13: photo import (AI). Three nullable/defaulted columns on jobs;
+        // nothing existing is touched.
+        private val MIGRATION_12_13 =
+            object : Migration(12, 13) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE jobs ADD COLUMN aiJson TEXT")
+                    db.execSQL("ALTER TABLE jobs ADD COLUMN aiPending INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE jobs ADD COLUMN aiSource TEXT")
+                }
+            }
+
+        private const val DB_NAME = "nightshift.db"
+        private const val DB_VERSION = 13
+
+        /**
+         * Before Room opens an older database to migrate it, copy the database
+         * files as they are. The JSON backups already hold the last state, but a
+         * byte-for-byte copy taken before any schema change is the one thing
+         * that is certain to open in the old app if a migration ever goes wrong.
+         */
+        private fun copyBeforeMigration(context: Context) {
+            runCatching {
+                val db = context.getDatabasePath(DB_NAME)
+                if (!db.exists()) return
+                val version =
+                    android.database.sqlite.SQLiteDatabase
+                        .openDatabase(db.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+                        .use { it.version }
+                if (version <= 0 || version >= DB_VERSION) return
+                val dir = java.io.File(context.filesDir, "backups/pre-migration-v$version-to-v$DB_VERSION")
+                if (dir.exists()) return
+                dir.mkdirs()
+                listOf("", "-wal", "-shm").forEach { suffix ->
+                    val src = java.io.File(db.path + suffix)
+                    if (src.exists()) src.copyTo(java.io.File(dir, db.name + suffix), overwrite = true)
+                }
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
-                instance ?: Room
+                instance ?: copyBeforeMigration(context.applicationContext).let { Room
                     .databaseBuilder(
                         context.applicationContext,
                         AppDatabase::class.java,
-                        "nightshift.db",
+                        DB_NAME,
                     )
                     // WAL: atomic, crash-safe commits; readers never block the writer.
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
@@ -210,10 +249,11 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_9_10,
                         MIGRATION_10_11,
                         MIGRATION_11_12,
+                        MIGRATION_12_13,
                     )
                     // No destructive fallback — an app update must never wipe data.
                     .build()
-                    .also { instance = it }
+                    .also { instance = it } }
             }
     }
 }
