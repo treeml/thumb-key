@@ -2,7 +2,8 @@ name: Build Nightshift AI test APK
 
 # Test build only: separate app id (.aitest) with its own empty database, so
 # it installs beside the real Nightshift app and cannot touch its data.
-# Uploads an artifact; publishes no release.
+# Uploads an artifact and refreshes the nightshift-ai-test pre-release.
+# Never touches the nightshift-apk release.
 on:
   push:
     branches:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -39,3 +40,18 @@ jobs:
         with:
           name: nightshift-ai-test-apk
           path: nightshift-ai-test.apk
+
+      - name: Attach test APK to pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightshift-ai-test
+          target_commitish: ${{ github.sha }}
+          name: Nightshift AI test (pre-release)
+          prerelease: true
+          make_latest: false
+          body: |
+            Test build of the AI photo import. Installs beside the real
+            Nightshift app as "Nightshift AI test" with its own empty data,
+            so it cannot touch your live shifts. Add an Anthropic API key in
+            Settings, AI IMPORT before trying the import.
+          files: nightshift-ai-test.apk
