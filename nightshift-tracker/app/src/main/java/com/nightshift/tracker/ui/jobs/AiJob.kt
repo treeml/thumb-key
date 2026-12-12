@@ -64,6 +64,7 @@ import com.nightshift.tracker.ui.theme.SoonYellow
 import com.nightshift.tracker.ui.theme.Surface1
 import com.nightshift.tracker.ui.theme.TextSecondary
 import com.nightshift.tracker.ui.theme.UrgentRed
+import androidx.compose.ui.text.style.TextOverflow
 
 private fun whenLabel(w: String?): String =
     when (w) {
@@ -267,7 +268,7 @@ private fun LocalField(
     )
 }
 
-/** Under a job row on the board: pending/retry, escalate banner, red flags, workup. */
+/** Under a job row on the board: pending/retry, escalate banner, and the short checks list. */
 @Composable
 fun AiCardLines(
     job: Job,
@@ -290,27 +291,21 @@ fun AiCardLines(
         }
         if (!r.sorted) return@Column
         if (r.escalate_now == true) EscalateBanner()
-        r.red_flags?.takeIf { it.isNotEmpty() }?.let {
-            Text(
-                "Red flags: " + it.joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
-                color = UrgentRed,
-                maxLines = if (expanded) Int.MAX_VALUE else 2,
-            )
-        }
-        val steps = r.workup.orEmpty()
+        // Only the short "check, don't miss" list: anything longer is on the job's own screen.
+        val checks = r.checkList
         val done = r.done.orEmpty().toSet()
-        if (steps.isNotEmpty()) {
+        if (checks.isNotEmpty()) {
             if (expanded) {
-                steps.forEachIndexed { i, s -> WorkupRow(s.step.orEmpty(), whenLabel(s.`when`), i in done) { vm.toggleWorkupStep(job, i) } }
+                checks.forEachIndexed { i, c -> WorkupRow(c, "", i in done) { vm.toggleWorkupStep(job, i) } }
             } else {
-                // One line: the next step still to do, tickable, and the count.
-                val next = steps.indices.firstOrNull { it !in done }
-                if (next != null) {
-                    WorkupRow(steps[next].step.orEmpty(), "${done.size}/${steps.size}", false) { vm.toggleWorkupStep(job, next) }
-                } else {
-                    Text("Workup done (${steps.size}/${steps.size})", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                }
+                val left = checks.filterIndexed { i, _ -> i !in done }
+                Text(
+                    if (left.isEmpty()) "All checked" else "Check: " + left.joinToString(" · "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -386,8 +381,14 @@ fun AiJobSection(
         if (r.sorted) {
             if (r.escalate_now == true) EscalateBanner()
             r.priority_reason?.takeIf { it.isNotBlank() }?.let { Text("${r.priority?.uppercase()}: $it", style = MaterialTheme.typography.bodyMedium) }
+            r.due_by?.takeIf { it.isNotBlank() }?.let { Text("Due $it", style = MaterialTheme.typography.bodyMedium, color = UrgentRed) }
+            r.checks?.takeIf { it.isNotEmpty() }?.let { checks ->
+                SectionLabel("CHECK, DON'T MISS")
+                val done = r.done.orEmpty().toSet()
+                checks.forEachIndexed { i, c -> WorkupRow(c, "", i in done) { vm.toggleWorkupStep(job, i) } }
+            }
             Bullets("RED FLAGS", r.red_flags, UrgentRed)
-            val steps = r.workup.orEmpty()
+            val steps = if (r.checks == null) r.workup.orEmpty() else emptyList()
             if (steps.isNotEmpty()) {
                 SectionLabel("WORKUP")
                 val done = r.done.orEmpty().toSet()

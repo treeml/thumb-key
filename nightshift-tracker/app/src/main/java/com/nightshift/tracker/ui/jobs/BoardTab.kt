@@ -83,6 +83,7 @@ import com.nightshift.tracker.ui.theme.Surface1
 import com.nightshift.tracker.ui.theme.Surface2
 import com.nightshift.tracker.ui.theme.TextSecondary
 import com.nightshift.tracker.ui.theme.UrgentRed
+import androidx.compose.ui.text.font.FontWeight
 
 /**
  * Beds sort naturally: 2 before 10, letters after numbers.
@@ -366,10 +367,12 @@ private fun BedHeader(
             color = MaterialTheme.colorScheme.primary,
         )
         if (who != null) {
+            // Who it is matters as much as where: same size as the bed, not a footnote.
             Text(
                 who,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -552,7 +555,17 @@ private fun BoardRow(
             if (due != null) {
                 Text(
                     dueText(due, now),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = urgency,
+                    maxLines = 1,
+                )
+            } else if (item is BoardItem.JobItem && item.job.aiJson != null && item.priority < 3) {
+                // An imported job with no time on it still says when: now, or soon (within the hour).
+                Text(
+                    if (item.priority == 1) "NOW" else "SOON",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = urgency,
                     maxLines = 1,
                 )

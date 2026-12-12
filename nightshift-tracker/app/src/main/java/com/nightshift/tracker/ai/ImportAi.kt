@@ -12,60 +12,28 @@ import com.google.gson.JsonParser
  * validation are covered by plain unit tests. The HTTP itself is in
  * [ImportClient].
  */
-const val IMPORT_SYSTEM_PROMPT = """You help a first-year medical intern on night shift at an Australian tertiary hospital (Canberra) triage and work up ward jobs.
+const val IMPORT_SYSTEM_PROMPT = """You help a first-year medical intern on night shift at an Australian tertiary hospital (Canberra) sort ward jobs.
 You receive text from a photo of a handover sheet, pager message, EMR screen or referral. Identifiers have been replaced on the intern's phone with placeholders such as [PT], [MRN], [NAME_1], [DATE_1]. Use placeholders as-is if you need them. Never guess what they stand for and never invent names, numbers or dates.
-Return the job as JSON matching the schema.
+Return the job as JSON matching the schema. Be brief: the intern reads this on a phone in a corridor at 3am.
 Rules:
-- summary: one line for a job list, max 12 words, telegraphic, AU spelling and abbreviations (Hx, Ix, Mx, IDC, TWOC, NBM).
+- summary: the task itself, max 8 words, telegraphic, AU abbreviations (Hx, Ix, Mx, IDC, TWOC, NBM, K+). No patient details, no explanation.
 - priority: urgent = needs eyes now (deteriorating obs, MET criteria, chest pain, new neuro, active bleeding, hypoglycaemia); soon = within the hour; routine = can wait to the next round or handover.
-- red_flags: only what the text supports.
-- workup: ordered, practical steps an intern does at 3am (examine, bedside tests, bloods, imaging, ECG, chart review, who to call). Say "per local guideline" rather than quoting doses unless the text gives them.
+- due_by: the clock time the text says the job is due, as HH:MM in 24 hours (for example "04:00"). Empty string if the text gives no time. Never guess one.
+- checks: 2 to 5 things to check or not miss for this job, most important first. Max 8 words each, no reasons, no doses unless the text gives them. Include a red flag only if the text supports it.
 - escalate_now: true if the text alone meets criteria to call the registrar or MET before seeing the patient.
-- questions_to_ask: what the intern should ask the nurse on the phone before walking over.
-- missing_info: anything important that the text doesn't say.
 If the text isn't a clinical job, set job_type to "other" and say why in summary."""
 
 const val IMPORT_SCHEMA = """{
   "type": "object",
   "additionalProperties": false,
-  "required": ["job_type", "summary", "priority", "priority_reason", "escalate_now", "patient", "red_flags", "workup", "questions_to_ask", "missing_info", "confidence"],
+  "required": ["job_type", "summary", "priority", "due_by", "escalate_now", "checks", "confidence"],
   "properties": {
     "job_type": {"type": "string", "enum": ["clinical_review", "deterioration", "pain", "fall", "chest_pain", "fever", "low_bsl", "low_urine_output", "fluids", "med_chart", "cannula", "bloods", "ecg", "results_review", "family_contact", "admission", "paperwork", "other"]},
     "summary": {"type": "string"},
     "priority": {"type": "string", "enum": ["urgent", "soon", "routine"]},
-    "priority_reason": {"type": "string"},
+    "due_by": {"type": "string"},
     "escalate_now": {"type": "boolean"},
-    "patient": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["age", "sex", "team", "background", "issue", "obs", "results", "relevant_meds"],
-      "properties": {
-        "age": {"type": "string"},
-        "sex": {"type": "string"},
-        "team": {"type": "string"},
-        "background": {"type": "array", "items": {"type": "string"}},
-        "issue": {"type": "string"},
-        "obs": {"type": "string"},
-        "results": {"type": "array", "items": {"type": "string"}},
-        "relevant_meds": {"type": "array", "items": {"type": "string"}}
-      }
-    },
-    "red_flags": {"type": "array", "items": {"type": "string"}},
-    "workup": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["step", "why", "when"],
-        "properties": {
-          "step": {"type": "string"},
-          "why": {"type": "string"},
-          "when": {"type": "string", "enum": ["now", "within_1h", "before_handover"]}
-        }
-      }
-    },
-    "questions_to_ask": {"type": "array", "items": {"type": "string"}},
-    "missing_info": {"type": "array", "items": {"type": "string"}},
+    "checks": {"type": "array", "items": {"type": "string"}},
     "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
   }
 }"""
@@ -121,6 +89,10 @@ data class ImportResult(
     val questions_to_ask: List<String>? = null,
     val missing_info: List<String>? = null,
     val confidence: String? = null,
+    /** "HH:MM" when the text gave a due time, else blank. */
+    val due_by: String? = null,
+    /** The short "check, don't miss" list. Older imports have [workup] instead. */
+    val checks: List<String>? = null,
     val done: List<Int>? = null,
     val model: String? = null,
     /** Set on the phone, not by the model. Never part of a request. */
@@ -128,6 +100,10 @@ data class ImportResult(
 ) {
     /** True once Claude's reply is in; a pending import holds only [local]. */
     val sorted: Boolean get() = !summary.isNullOrBlank()
+
+    /** What to tick off: [checks], or an older import's workup steps. Ticks in [done] index this. */
+    val checkList: List<String>
+        get() = checks ?: workup.orEmpty().map { it.step.orEmpty() }
 
     /** The app's own 1 urgent / 2 soon / 3 routine. */
     val priorityLevel: Int
@@ -171,7 +147,7 @@ fun buildImportRequest(
 ): JsonObject =
     JsonObject().apply {
         addProperty("model", model)
-        addProperty("max_tokens", 8000)
+        addProperty("max_tokens", 2000)
         addProperty("system", IMPORT_SYSTEM_PROMPT)
         add(
             "output_config",
@@ -232,14 +208,32 @@ fun validateImport(r: ImportResult): String? =
         r.summary.isNullOrBlank() -> "No summary."
         r.priority !in setOf("urgent", "soon", "routine") -> "Unknown priority."
         r.escalate_now == null -> "No escalate flag."
-        r.patient == null -> "No patient block."
-        r.red_flags == null || r.workup == null || r.questions_to_ask == null || r.missing_info == null ->
-            "A list is missing."
-        r.workup.any { it.step.isNullOrBlank() || it.`when` !in setOf("now", "within_1h", "before_handover") } ->
-            "A workup step is malformed."
+        r.checks == null -> "No checks."
+        r.checks.any { it.isBlank() } -> "A check is blank."
+        r.due_by == null || !(r.due_by.isBlank() || DUE_BY.matches(r.due_by.trim())) -> "Bad due time."
         r.confidence !in setOf("high", "medium", "low") -> "Unknown confidence."
         else -> null
     }
+
+private val DUE_BY = Regex("""([01]\d|2[0-3]):[0-5]\d""")
+
+/** The due time as a deadline: the next time the clock reads it, or null. */
+fun ImportResult.dueAt(now: Long): Long? {
+    val m = DUE_BY.matchEntire(due_by?.trim().orEmpty()) ?: return null
+    val (h, min) = m.value.split(':').map { it.toInt() }
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = now
+    cal.set(java.util.Calendar.HOUR_OF_DAY, h)
+    cal.set(java.util.Calendar.MINUTE, min)
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    // The reading of the clock nearest a night shift's sense of it: up to 6
+    // hours back counts as overdue now, anything else is the next one coming.
+    val hour = 60 * 60 * 1000L
+    while (cal.timeInMillis > now + 18 * hour) cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+    while (cal.timeInMillis <= now - 6 * hour) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+    return cal.timeInMillis
+}
 
 /** Initials and MRN back into every string the model wrote; nothing else. */
 fun ImportResult.reidentified(
@@ -264,6 +258,7 @@ fun ImportResult.reidentified(
         workup = workup?.map { it.copy(step = s(it.step), why = s(it.why)) },
         questions_to_ask = l(questions_to_ask),
         missing_info = l(missing_info),
+        checks = l(checks),
     )
 }
 

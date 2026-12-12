@@ -353,5 +353,11 @@ fun ParsedCapture.chips(): List<String> =
  * anything carrying its own letters ("R34", "1W9B") is already a location and
  * "Bed R34" would just be noise.
  */
-fun bedLabel(label: String): String =
-    if (label.isNotBlank() && label.all { it.isDigit() }) "Bed $label" else label
+fun bedLabel(label: String): String {
+    if (label.isNotBlank() && label.all { it.isDigit() }) return "Bed $label"
+    // "12W9B" is bed 12 on ward 9B: say so, rather than leave a code to decode at 3am.
+    BED_ON_WARD.matchEntire(label.trim())?.let { return "Bed ${it.groupValues[1]} · Wd ${it.groupValues[2]}" }
+    return label
+}
+
+private val BED_ON_WARD = Regex("""(\d{1,3}[A-Za-z]?)[Ww](\d{1,3}[A-Za-z]?)""")

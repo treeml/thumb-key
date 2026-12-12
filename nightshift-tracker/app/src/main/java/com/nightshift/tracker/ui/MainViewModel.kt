@@ -15,6 +15,8 @@ import com.nightshift.tracker.ai.GemmaModel
 import com.nightshift.tracker.ai.GemmaScrubber
 import com.nightshift.tracker.ai.ImportClient
 import com.nightshift.tracker.ai.refineWithGemma
+import com.nightshift.tracker.ai.dueAt
+import com.nightshift.tracker.ai.importBedLabel
 import com.nightshift.tracker.ai.ImportPrefs
 import com.nightshift.tracker.ai.ImportResult
 import com.nightshift.tracker.ai.LocalFields
@@ -1164,20 +1166,12 @@ class MainViewModel(
             val app = getApplication<Application>()
             val id = draft.identity
 
-            // File the patient on a bed the same way a scanned label is filed.
-            val location =
-                when {
-                    id.bed.isNotBlank() && id.ward.isNotBlank() -> "b${id.bed}w${id.ward}"
-                    id.bed.isNotBlank() -> "b${id.bed}"
-                    else -> ""
-                }
-            val target =
-                if (location.isNotBlank()) {
-                    val parsed = parseCapture(listOf(location, id.initials, id.mrn).filter { it.isNotBlank() }.joinToString(" "))
-                    if (parsed.bed.isNotBlank()) repo.ensureBed(shift.id, parsed.bed, parsed.patient, parsed.mrn) else null
-                } else {
-                    null
-                }
+            // File the patient on a bed. The label is read the way a typed "b12w9b" is,
+            // so a bed you typed earlier is the same bed; the patient and MRN go in
+            // as they are, not through the typing parser, which drops initials like
+            // "AF" or "PE" and MRNs it thinks are too long.
+            val label = importBedLabel(id.bed, id.ward)
+            val target = if (label.isNotBlank()) repo.ensureBed(shift.id, label, id.initials, id.mrn) else null
             if (target != null) openBedId.value = target.id
             val local = LocalFields(id.initials, id.mrn, id.ward, id.bed, id.age)
 
@@ -1185,7 +1179,7 @@ class MainViewModel(
             repo.updateJob(
                 withTeam(
                     job.copy(
-                        text = pendingImportText(local, target != null, draft.text),
+                        text = pendingImportText(local, target, draft.text),
                         bedId = target?.id,
                         bed = target?.label.orEmpty(),
                         aiPending = true,
@@ -1215,16 +1209,31 @@ class MainViewModel(
         }
 
     /** Usable without Claude: who it is, then the approved text with initials and MRN back in. */
-    private fun pendingImportText(local: LocalFields, onBed: Boolean, approved: String): String {
-        val who =
-            if (onBed) {
-                listOfNotNull(local.age?.takeIf { it.isNotBlank() }?.let { "${it}yo" })
-            } else {
-                listOfNotNull(local.initials, local.mrn, local.age?.takeIf { it.isNotBlank() }?.let { "${it}yo" })
-                    .filter { it.isNotBlank() }
-            }
+    private fun pendingImportText(local: LocalFields, bed: Bed?, approved: String): String {
         val body = reidentify(approved, local.initials.orEmpty(), local.mrn.orEmpty())
-        return (who.joinToString(" ") + "\n" + body).trim()
+        return (importWho(local, bed) + "\n" + body).trim()
+    }
+
+    /**
+     * Who the job is about, for the front of its line. On a bed that already
+     * shows this patient, nothing (the bed heading says it). Otherwise the
+     * initials, MRN and, when there is no bed to file under, the ward and bed.
+     */
+    private fun importWho(local: LocalFields, bed: Bed?): String {
+        val initials = local.initials.orEmpty()
+        val bedShowsThem =
+            bed != null && (initials.isBlank() || bed.patientName.trim().equals(initials, ignoreCase = true))
+        if (bedShowsThem) return ""
+        val where =
+            if (bed == null) {
+                listOfNotNull(
+                    local.ward?.takeIf { it.isNotBlank() }?.let { "Wd $it" },
+                    local.bed?.takeIf { it.isNotBlank() }?.let { "Bed $it" },
+                )
+            } else {
+                emptyList()
+            }
+        return (where + listOfNotNull(local.initials, local.mrn).filter { it.isNotBlank() }).joinToString(" ")
     }
 
     private suspend fun runImport(jobId: String) {
@@ -1252,21 +1261,20 @@ class MainViewModel(
             .onSuccess { raw ->
                 val invented = inventedPlaceholders(source, raw)
                 val sorted = raw.reidentified(local.initials.orEmpty(), local.mrn.orEmpty()).copy(local = local)
-                val who =
-                    if (current.bedId == null) {
-                        listOfNotNull(local.initials, local.mrn).filter { it.isNotBlank() }.joinToString(" ")
-                    } else {
-                        ""
-                    }
-                val text = (who + " " + sorted.summary.orEmpty()).trim()
-                repo.updateJob(
+                val bed = current.bedId?.let { repo.bedDao.byId(it) }
+                val text = (importWho(local, bed) + " " + sorted.summary.orEmpty()).trim()
+                val updated =
                     current.copy(
                         text = text,
                         priority = sorted.priorityLevel,
                         aiJson = sorted.toJson(),
                         aiPending = false,
-                    ),
-                )
+                    )
+                repo.updateJob(updated)
+                // A time on the page becomes the job's alarm, as a typed "0400" does.
+                // One you set yourself while it was sorting stays.
+                val due = sorted.dueAt(System.currentTimeMillis())
+                if (due != null && current.timerEndAt == null) repo.setJobTimer(updated, due)
                 when {
                     invented.isNotEmpty() ->
                         snackbarHostState.showSnackbar(

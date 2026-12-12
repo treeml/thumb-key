@@ -354,3 +354,19 @@ fun reidentify(
     if (mrn.isNotBlank()) out = out.replace("[MRN]", mrn)
     return out
 }
+
+private val SHORT_LOC = Regex("""\d{1,3}[A-Z]?""")
+
+/**
+ * The bed label for an imported job: "12W9B" for bed 12 on ward 9B, as typing
+ * "b12w9b" gives, so a bed typed earlier is matched. A bed or ward that doesn't
+ * fit that shape keeps its own words ("12 ICU"). No bed means no label: a job is
+ * never filed under a ward alone.
+ */
+fun importBedLabel(bed: String, ward: String): String {
+    val b = bed.trim().uppercase().removePrefix("BED").trim()
+    val w = ward.trim().uppercase().removePrefix("WARD").trim()
+    if (b.isBlank()) return ""
+    if (w.isBlank()) return b
+    return if (SHORT_LOC.matches(b) && SHORT_LOC.matches(w)) "${b}W$w" else "$b $w"
+}
