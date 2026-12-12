@@ -76,7 +76,15 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+        // LiteRT-LM (the on-phone Gemma runtime) is built with Kotlin 2.4 and
+        // pulls kotlin-stdlib 2.4. This project's compiler is 2.0.21, which by
+        // default refuses newer metadata. Reading it is fine for the plain API
+        // calls we make; the alternative is a toolchain upgrade (Kotlin, KSP,
+        // Compose plugin) across the whole app, which is a job of its own.
+        freeCompilerArgs += "-Xskip-metadata-version-check"
+    }
     buildFeatures {
         compose = true
         buildConfig = true
