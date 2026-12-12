@@ -19,20 +19,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Probe LiteRT-LM versions (temporary)
-        run: |
-          base=https://dl.google.com/android/maven2/com/google/ai/edge/litertlm/litertlm-android
-          curl -s $base/maven-metadata.xml | grep -o '<version>[^<]*' | cut -d'>' -f2 > /tmp/v.txt
-          for v in $(cat /tmp/v.txt); do
-            rm -rf /tmp/p && mkdir -p /tmp/p && cd /tmp/p
-            curl -sfL -o a.aar $base/$v/litertlm-android-$v.aar || { echo "$v no aar"; continue; }
-            unzip -q -o a.aar classes.jar || true
-            c=$(unzip -Z1 classes.jar | grep '\.class$' | head -1)
-            major=$(unzip -p classes.jar "$c" | head -c 8 | od -An -tu1 | awk '{print $8}')
-            std=$(curl -sfL $base/$v/litertlm-android-$v.pom | tr -d '\n ' | grep -o 'kotlin-stdlib</artifactId><version>[^<]*' | sed 's/.*<version>//')
-            echo "PROBE $v class=$major stdlib=$std"
-          done
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

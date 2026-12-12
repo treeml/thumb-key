@@ -78,8 +78,8 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
-        // LiteRT-LM (the on-phone Gemma runtime) is built with Kotlin 2.4 and
-        // pulls kotlin-stdlib 2.4. This project's compiler is 2.0.21, which by
+        // LiteRT-LM (the on-phone Gemma runtime) is built with a newer Kotlin
+        // and pulls a newer kotlin-stdlib. This project's compiler is 2.0.21, which by
         // default refuses newer metadata. Reading it is fine for the plain API
         // calls we make; the alternative is a toolchain upgrade (Kotlin, KSP,
         // Compose plugin) across the whole app, which is a job of its own.
@@ -128,7 +128,9 @@ dependencies {
     // Nightshift only: Google's LiteRT-LM runtime, which runs Gemma on the phone
     // for the import's second privacy pass. The model itself (3.7 GB) is not in
     // the APK; Settings downloads it once. UroDay doesn't carry the runtime.
-    "nightshiftImplementation"("com.google.ai.edge.litertlm:litertlm-android:latest.release")
+    // Pinned to 0.19.1: 0.20+ ships Java 25 bytecode, which this project's
+    // Android Gradle Plugin (8.7) can't convert for Android.
+    "nightshiftImplementation"("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
 
     testImplementation("junit:junit:4.13.2")
 }
