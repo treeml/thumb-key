@@ -280,9 +280,13 @@ private fun GemmaSettings() {
                             scope.launch {
                                 testResult =
                                     when (val r = GemmaScrubber.find(context, GEMMA_TEST_TEXT)) {
-                                        is GemmaScrubber.Outcome.Ok ->
-                                            "Found in %.1f s: ".format(r.millis / 1000.0) +
-                                                r.found.joinToString { "${it.text} (${it.kind})" }.ifBlank { "nothing" }
+                                        is GemmaScrubber.Outcome.Ok -> {
+                                            val p = r.reply.patient
+                                            "Read in %.1f s. ".format(r.millis / 1000.0) +
+                                                (p?.let { "Patient: ${it.given} ${it.family}, MRN ${it.mrn}, ward ${it.ward}, bed ${it.bed}, age ${it.age}. " } ?: "") +
+                                                "Would blank: " +
+                                                r.reply.found.joinToString { "${it.text} (${it.kind})" }.ifBlank { "nothing" }
+                                        }
                                         is GemmaScrubber.Outcome.Failed -> "Didn't run: ${r.reason}"
                                     }
                                 testing = false

@@ -14,7 +14,7 @@ import com.nightshift.tracker.ai.deidentify
 import com.nightshift.tracker.ai.GemmaModel
 import com.nightshift.tracker.ai.GemmaScrubber
 import com.nightshift.tracker.ai.ImportClient
-import com.nightshift.tracker.ai.applyFound
+import com.nightshift.tracker.ai.refineWithGemma
 import com.nightshift.tracker.ai.ImportPrefs
 import com.nightshift.tracker.ai.ImportResult
 import com.nightshift.tracker.ai.LocalFields
@@ -1039,6 +1039,9 @@ class MainViewModel(
         val gemmaRemoved: List<String> = emptyList(),
         /** Tells drafts apart, so a late Gemma result never lands on a newer photo. */
         val serial: Long = 0,
+        /** The photo's text and the part that is scrubbed: memory only, for the Gemma pass. */
+        val ocr: String = "",
+        val body: String = "",
     ) {
         val leaks: List<String> get() = leakCheck(text, identity, gemmaRemoved)
         val removed: Int get() = PLACEHOLDER.findAll(text).count()
@@ -1056,7 +1059,7 @@ class MainViewModel(
 
         data object Running : GemmaState
 
-        data class Done(val removed: Int, val seconds: Double) : GemmaState
+        data class Done(val removed: Int, val seconds: Double, val filled: List<String> = emptyList()) : GemmaState
 
         data class Failed(val reason: String) : GemmaState
     }
@@ -1084,7 +1087,8 @@ class MainViewModel(
                 !GemmaModel.isReady(app) -> GemmaState.Missing
                 else -> GemmaState.Running
             }
-        importDraft.value = ImportDraft(scrubbed, scrubbed.text, identity, photoName, gemma = gemma, serial = serial)
+        importDraft.value =
+            ImportDraft(scrubbed, scrubbed.text, identity, photoName, gemma = gemma, serial = serial, ocr = ocr, body = body)
         if (gemma == GemmaState.Running) runGemma(serial)
     }
 
@@ -1098,19 +1102,29 @@ class MainViewModel(
         viewModelScope.launch {
             val app = getApplication<Application>()
             val before = importDraft.value?.takeIf { it.serial == serial } ?: return@launch
-            val outcome = GemmaScrubber.find(app, before.text)
+            // Gemma reads the whole page (it never leaves the phone) so it can say who it is about.
+            val outcome = GemmaScrubber.find(app, before.ocr.ifBlank { before.text })
             val draft = importDraft.value?.takeIf { it.serial == serial } ?: return@launch
             importDraft.value =
                 when (outcome) {
                     is GemmaScrubber.Outcome.Failed -> draft.copy(gemma = GemmaState.Failed(outcome.reason))
                     is GemmaScrubber.Outcome.Ok -> {
-                        // Applied to the text as it is now, so taps made while Gemma read are kept.
-                        val pass = applyFound(draft.text, draft.scrubbed.placeholders, draft.identity, outcome.found)
+                        // Blank fields only: what the pattern matching found, or what was typed, stays.
+                        val r =
+                            refineWithGemma(
+                                draft.body,
+                                draft.ocr,
+                                draft.scrubbed.copy(identity = draft.identity),
+                                draft.text,
+                                outcome.reply,
+                                ImportPrefs.mrnDigits(app),
+                            )
                         draft.copy(
-                            text = pass.text,
-                            scrubbed = draft.scrubbed.copy(placeholders = draft.scrubbed.placeholders + pass.added),
-                            gemma = GemmaState.Done(pass.removed.size, outcome.millis / 1000.0),
-                            gemmaRemoved = draft.gemmaRemoved + pass.removed,
+                            text = r.text,
+                            identity = r.scrubbed.identity,
+                            scrubbed = r.scrubbed,
+                            gemma = GemmaState.Done(r.pass.removed.size, outcome.millis / 1000.0, r.filled),
+                            gemmaRemoved = draft.gemmaRemoved + r.pass.removed,
                         )
                     }
                 }
@@ -1124,7 +1138,10 @@ class MainViewModel(
     }
 
     fun blankImportWord(offset: Int) {
-        importDraft.value = importDraft.value?.let { it.copy(text = blankWordAt(it.text, offset)) }
+        // While Gemma reads, the text may be rebuilt under you, so taps wait until it's done.
+        importDraft.value = importDraft.value?.let {
+            if (it.gemma is GemmaState.Running) it else it.copy(text = blankWordAt(it.text, offset))
+        }
     }
 
     fun editImportIdentity(identity: LocalIdentity) {

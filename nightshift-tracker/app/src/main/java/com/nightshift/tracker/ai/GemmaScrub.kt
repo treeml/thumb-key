@@ -41,23 +41,29 @@ data class GemmaPass(
 
 fun gemmaPrompt(text: String): String =
     """
-    You are a privacy filter running offline on a doctor's phone. The text below is from a hospital
-    handover or patient label and has already been partly de-identified. Square-bracket tokens such as
-    [PT], [MRN], [DOB], [LOC], [NAME_1] or [PHONE_2] are placeholders; ignore them.
+    You are a privacy filter running offline on a doctor's phone. The text below was read from a photo of
+    a hospital patient label, handover sheet or job list. Some identifiers may already be replaced by
+    square-bracket placeholders such as [PT], [MRN] or [NAME_1]; ignore those.
 
-    List every remaining piece of text that could identify a real person:
+    Do two things.
+
+    1. Read who the page is about (the one main patient): given name, family name, MRN (the hospital
+       record number, also called URN or UR), ward, bed, age in years and date of birth. Copy each exactly
+       as written. Leave a field empty ("") if it is not on the page. Do not guess.
+
+    2. List every piece of text that could identify a real person:
     - names of anyone (patient, relatives, carers, staff, GP), including first names alone and nicknames
     - ID, Medicare, MRN, URN or account numbers, phone numbers, emails
     - street addresses, suburbs, towns, postcodes, nursing homes, workplaces, schools
     - dates of birth and exact calendar dates
     - rare personal details (job title with employer, unusual event) that point to one person
-
     Do NOT list: medical terms, diagnoses, drugs, doses, observations, test names or results, times,
     ages, sex, ward or bed numbers, hospital department names, or ordinary words.
 
-    Copy each item exactly as written in the text. Reply with only a JSON array and nothing else, like
-    [{"t":"Sue Brown","k":"name"},{"t":"Kambah","k":"addr"}]
-    k is one of: name, id, phone, addr, date, other. Reply [] if nothing is left.
+    Reply with only one JSON object and nothing else, like
+    {"patient":{"given":"John","family":"Smith","mrn":"1234567","ward":"9B","bed":"12","age":"81","dob":"02/03/1945"},
+     "identifiers":[{"t":"Sue Brown","k":"name"},{"t":"Kambah","k":"addr"}]}
+    k is one of: name, id, phone, addr, date, other.
 
     TEXT:
     <<<
@@ -65,32 +71,104 @@ fun gemmaPrompt(text: String): String =
     >>>
     """.trimIndent()
 
+/** Who Gemma says the page is about, exactly as it copied it. Checked by [mergeIdentity] before use. */
+data class PatientGuess(
+    val given: String = "",
+    val family: String = "",
+    val mrn: String = "",
+    val ward: String = "",
+    val bed: String = "",
+    val age: String = "",
+    val dob: String = "",
+)
+
+data class GemmaReply(
+    val patient: PatientGuess?,
+    val found: List<Found>,
+)
+
 /**
- * Reads Gemma's reply. Null means the reply could not be read at all, which the
- * app reports as a failed Gemma pass (the rules scrub still stands).
+ * Reads Gemma's reply: the object form, or a bare identifier array. Null means
+ * it could not be read at all, which the app reports as a failed Gemma pass.
  */
-fun parseFound(reply: String): List<Found>? {
-    val start = reply.indexOf('[')
-    val end = reply.lastIndexOf(']')
-    if (start < 0 || end <= start) return null
-    val array =
-        runCatching { JsonParser.parseString(reply.substring(start, end + 1)).asJsonArray }.getOrNull()
-            ?: return null
-    return array.mapNotNull { el ->
-        when {
-            el.isJsonObject -> {
-                val o = el.asJsonObject
-                val t = o.get("t")?.takeIf { it.isJsonPrimitive }?.asString
-                    ?: o.get("text")?.takeIf { it.isJsonPrimitive }?.asString
-                val k = o.get("k")?.takeIf { it.isJsonPrimitive }?.asString
-                    ?: o.get("kind")?.takeIf { it.isJsonPrimitive }?.asString
-                    ?: "other"
-                t?.let { Found(it, k) }
-            }
-            el.isJsonPrimitive -> Found(el.asString, "other")
-            else -> null
+fun parseGemmaReply(reply: String): GemmaReply? {
+    val start = reply.indexOf('{')
+    val end = reply.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+        val obj = runCatching { JsonParser.parseString(reply.substring(start, end + 1)).asJsonObject }.getOrNull()
+        if (obj != null && (obj.has("patient") || obj.has("identifiers"))) {
+            fun str(o: com.google.gson.JsonObject, k: String) =
+                o.get(k)?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+            val p = obj.get("patient")?.takeIf { it.isJsonObject }?.asJsonObject
+            val patient =
+                p?.let {
+                    PatientGuess(
+                        given = str(it, "given"),
+                        family = str(it, "family"),
+                        mrn = str(it, "mrn"),
+                        ward = str(it, "ward"),
+                        bed = str(it, "bed"),
+                        age = str(it, "age"),
+                        dob = str(it, "dob"),
+                    )
+                }
+            val ids = obj.get("identifiers")?.takeIf { it.isJsonArray }?.toString()?.let(::parseFound).orEmpty()
+            return GemmaReply(patient, ids)
         }
     }
+    return parseFound(reply)?.let { GemmaReply(null, it) }
+}
+
+/** What [mergeIdentity] changed: the new identity and the names of the fields it filled. */
+data class Merged(
+    val identity: LocalIdentity,
+    val filled: List<String>,
+)
+
+/**
+ * Fills the on-phone fields from Gemma, but only fields that are still blank
+ * (what the pattern matching found, or what you typed, wins), and only with
+ * values that really appear on the page, so a made-up name or number is dropped.
+ * Gemma's name parts are always added to the scrub list, whatever fills initials.
+ */
+fun mergeIdentity(
+    identity: LocalIdentity,
+    guess: PatientGuess?,
+    page: String,
+    mrnDigits: IntRange = 6..10,
+): Merged {
+    if (guess == null) return Merged(identity, emptyList())
+    val filled = mutableListOf<String>()
+    fun onPage(v: String) = v.isNotBlank() && bounded(v).containsMatchIn(page)
+
+    val given = guess.given.split(Regex("""\s+""")).map { it.trim(',', '.', '\'', '-') }.filter { it.length >= 2 && onPage(it) }
+    val family = guess.family.split(Regex("""\s+""")).map { it.trim(',', '.', '\'', '-') }.filter { it.length >= 2 && onPage(it) }
+    val nameParts = (identity.nameParts + given + family).distinctBy { it.lowercase() }
+
+    var initials = identity.initials
+    if (initials.isBlank() && (given.isNotEmpty() || family.isNotEmpty())) {
+        initials = (given.firstOrNull()?.take(1).orEmpty() + family.firstOrNull()?.take(1).orEmpty()).uppercase()
+        filled += "initials"
+    }
+    var mrn = identity.mrn
+    val gMrn = guess.mrn.filter(Char::isDigit)
+    if (mrn.isBlank() && gMrn.length in mrnDigits && Regex("""(?<!\d)$gMrn(?!\d)""").containsMatchIn(page)) {
+        mrn = gMrn
+        filled += "MRN"
+    }
+    fun shortCode(v: String) = v.trim().uppercase().takeIf { Regex("""[0-9A-Z]{1,6}""").matches(it) && onPage(v.trim()) }
+    var ward = identity.ward
+    if (ward.isBlank()) shortCode(guess.ward.removePrefix("Ward").removePrefix("ward").trim())?.let { ward = it; filled += "ward" }
+    var bed = identity.bed
+    if (bed.isBlank()) shortCode(guess.bed.removePrefix("Bed").removePrefix("bed").trim())?.let { bed = it; filled += "bed" }
+    var age = identity.age
+    if (age.isBlank()) {
+        guess.age.filter(Char::isDigit).takeIf { (it.toIntOrNull() ?: 0) in 1..119 && onPage(it) }?.let { age = it; filled += "age" }
+    }
+    var dob = identity.dob
+    if (dob.isBlank() && guess.dob.isNotBlank() && page.contains(guess.dob.trim())) dob = guess.dob.trim()
+
+    return Merged(identity.copy(initials = initials, mrn = mrn, ward = ward, bed = bed, age = age, dob = dob, nameParts = nameParts), filled)
 }
 
 private fun placeholderKind(kind: String): String =
@@ -103,7 +181,7 @@ private fun placeholderKind(kind: String): String =
     }
 
 /** Letters or digits either side mean we are inside a longer word or number. */
-private fun bounded(s: String) = Regex("""(?<![\p{L}\p{N}])${Regex.escape(s)}(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+internal fun bounded(s: String) = Regex("""(?<![\p{L}\p{N}])${Regex.escape(s)}(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
 
 /**
  * Swaps every string Gemma listed for a placeholder, in the text the review
@@ -186,5 +264,37 @@ fun gemmaLeaks(
 
 /** A made-up page for the Settings test button. Nothing here is a real person. */
 const val GEMMA_TEST_TEXT =
-    "[PT] 82F bed [LOC]. Daughter rang, Sue Brown, worried about confusion. Lives alone in Kambah, " +
+    "SMITH, John  MRN 7654321  Ward 9B Bed 12  82F. Daughter rang, Sue Brown, worried about confusion. Lives alone in Kambah, " +
         "was a teacher at Erindale College. GP Dr Okafor. Na 128, K 3.4, Hb 102. Plan: repeat UEC mane."
+
+/** The draft after Gemma's reply is folded in. */
+data class Refined(
+    val text: String,
+    val scrubbed: Scrubbed,
+    val pass: GemmaPass,
+    val filled: List<String>,
+)
+
+/**
+ * Folds one Gemma reply into a draft, all on the phone: blank fields are filled
+ * from [page] (see [mergeIdentity]); if that adds a name, MRN or DOB the rules
+ * scrub runs again on [body] so they come out everywhere; then Gemma's other
+ * finds become placeholders. [currentText] is kept when nothing new needs the
+ * rules scrub, so manual blanks made before Gemma finished stay.
+ */
+fun refineWithGemma(
+    body: String,
+    page: String,
+    scrubbed: Scrubbed,
+    currentText: String,
+    reply: GemmaReply,
+    mrnDigits: IntRange = 6..10,
+): Refined {
+    val before = scrubbed.identity
+    val merged = mergeIdentity(before, reply.patient, page, mrnDigits)
+    val id = merged.identity
+    val rescrub = body.isNotBlank() && (id.nameParts != before.nameParts || id.mrn != before.mrn || id.dob != before.dob)
+    val base = if (rescrub) scrubForImport(body, id) else scrubbed.copy(identity = id)
+    val pass = applyFound(if (rescrub) base.text else currentText, base.placeholders, id, reply.found)
+    return Refined(pass.text, base.copy(text = pass.text, placeholders = base.placeholders + pass.added), pass, merged.filled)
+}

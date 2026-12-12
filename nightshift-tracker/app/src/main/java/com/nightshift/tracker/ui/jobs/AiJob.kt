@@ -213,7 +213,7 @@ private fun GemmaLine(
         MainViewModel.GemmaState.Running ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 Text(
-                    "Gemma is checking on this phone. Send unlocks when it's done.",
+                    "Gemma is reading the page on this phone. Send unlocks when it's done.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Accent,
                     modifier = Modifier.weight(1f),
@@ -222,10 +222,16 @@ private fun GemmaLine(
             }
         is MainViewModel.GemmaState.Done ->
             Text(
-                if (state.removed == 0) {
-                    "Gemma checked on this phone: nothing more to remove (%.1f s).".format(state.seconds)
-                } else {
-                    "Gemma checked on this phone: removed ${state.removed} more (%.1f s).".format(state.seconds)
+                buildString {
+                    append(
+                        if (state.removed == 0) {
+                            "Gemma checked on this phone: nothing more to remove"
+                        } else {
+                            "Gemma checked on this phone: removed ${state.removed} more"
+                        },
+                    )
+                    if (state.filled.isNotEmpty()) append(". Filled ${state.filled.joinToString()}; check them above")
+                    append(" (%.1f s).".format(state.seconds))
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,

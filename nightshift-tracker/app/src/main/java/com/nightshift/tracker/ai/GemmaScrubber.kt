@@ -36,13 +36,13 @@ object GemmaScrubber {
         private set
 
     sealed interface Outcome {
-        data class Ok(val found: List<Found>, val millis: Long) : Outcome
+        data class Ok(val reply: GemmaReply, val millis: Long) : Outcome
 
         data class Failed(val reason: String) : Outcome
     }
 
     /**
-     * Asks Gemma what in [text] could still identify someone. Never throws.
+     * Asks Gemma who [text] is about and what in it could identify someone. Never throws.
      * The work runs in this object's own scope, so a slow first load is not
      * thrown away if the review screen is closed meanwhile.
      */
@@ -63,7 +63,7 @@ object GemmaScrubber {
                                 backend = it.backend
                             }.llm
                             val reply = model.generate(gemmaPrompt(text))
-                            parseFound(reply)
+                            parseGemmaReply(reply)
                                 ?.let { Outcome.Ok(it, System.currentTimeMillis() - started) }
                                 ?: Outcome.Failed("Gemma's answer couldn't be read.")
                         }.getOrElse { e ->
