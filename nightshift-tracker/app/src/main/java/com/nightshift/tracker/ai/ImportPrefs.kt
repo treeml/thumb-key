@@ -26,6 +26,8 @@ object ImportPrefs {
     private const val KEY_MRN_MIN = "mrn_min"
     private const val KEY_MRN_MAX = "mrn_max"
     private const val KEY_KEEP_PHOTO = "keep_photo"
+    private const val KEY_GEMMA = "gemma_on"
+    private const val KEY_GEMMA_WIFI = "gemma_wifi_only"
     private const val ALIAS = "nightshift_api_key"
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -48,6 +50,15 @@ object ImportPrefs {
     fun keepPhoto(context: Context): Boolean = prefs(context).getBoolean(KEY_KEEP_PHOTO, false)
 
     fun setKeepPhoto(context: Context, keep: Boolean) = prefs(context).edit().putBoolean(KEY_KEEP_PHOTO, keep).apply()
+
+    /** Run the on-phone Gemma pass after the rules scrub, when the model is downloaded. */
+    fun gemmaOn(context: Context): Boolean = prefs(context).getBoolean(KEY_GEMMA, true)
+
+    fun setGemmaOn(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_GEMMA, on).apply()
+
+    fun gemmaWifiOnly(context: Context): Boolean = prefs(context).getBoolean(KEY_GEMMA_WIFI, true)
+
+    fun setGemmaWifiOnly(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_GEMMA_WIFI, on).apply()
 
     fun hasKey(context: Context): Boolean = prefs(context).contains(KEY_CIPHER)
 

@@ -298,14 +298,17 @@ fun scrubForImport(
  *
  * Returns why the text must not go, or an empty list if it may. Anything that
  * still looks like a long number, or still holds any part of the patient's
- * name, their date of birth or their MRN, blocks the send.
+ * name, their date of birth or their MRN, or anything Gemma flagged, blocks
+ * the send.
  */
 fun leakCheck(
     text: String,
     identity: LocalIdentity,
+    gemmaRemoved: List<String> = emptyList(),
 ): List<String> {
     val stripped = PLACEHOLDER.replace(text, " ")
     return buildList {
+        addAll(gemmaLeaks(text, gemmaRemoved))
         LONG_DIGITS.find(stripped)?.let { add("A number of 6 or more digits: ${it.value}") }
         SPACED_DIGITS.find(stripped)?.let { add("Digits that look like a phone or ID: ${it.value}") }
         identity.nameParts.forEach { part ->

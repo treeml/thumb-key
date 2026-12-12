@@ -161,6 +161,7 @@ fun ImportReviewDialog(vm: MainViewModel) {
                 reveal?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = SoonYellow)
                 }
+                GemmaLine(draft.gemma, onSkip = { vm.skipGemma() })
                 if (leaks.isNotEmpty()) {
                     Column(
                         Modifier
@@ -187,11 +188,58 @@ fun ImportReviewDialog(vm: MainViewModel) {
                         modifier = Modifier.weight(1f),
                         tone = Accent,
                         filled = true,
-                        enabled = leaks.isEmpty(),
+                        enabled = draft.canSend,
                     )
                 }
             }
         }
+    }
+}
+
+/** One line on the review screen saying what the on-phone Gemma pass did. */
+@Composable
+private fun GemmaLine(
+    state: MainViewModel.GemmaState,
+    onSkip: () -> Unit,
+) {
+    when (state) {
+        MainViewModel.GemmaState.Off -> Unit
+        MainViewModel.GemmaState.Missing ->
+            Text(
+                "Gemma check off: model not downloaded (Settings, AI IMPORT). Pattern scrub only.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = SoonYellow,
+            )
+        MainViewModel.GemmaState.Running ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                Text(
+                    "Gemma is checking on this phone. Send unlocks when it's done.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Accent,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onSkip) { Text("Skip") }
+            }
+        is MainViewModel.GemmaState.Done ->
+            Text(
+                if (state.removed == 0) {
+                    "Gemma checked on this phone: nothing more to remove (%.1f s).".format(state.seconds)
+                } else {
+                    "Gemma checked on this phone: removed ${state.removed} more (%.1f s).".format(state.seconds)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+        is MainViewModel.GemmaState.Failed ->
+            Text(
+                if (state.reason == "Skipped") {
+                    "Gemma check skipped. Pattern scrub only."
+                } else {
+                    "Gemma check didn't run (${state.reason}). Pattern scrub only."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = SoonYellow,
+            )
     }
 }
 

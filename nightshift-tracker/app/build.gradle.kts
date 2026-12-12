@@ -117,5 +117,10 @@ dependencies {
     // photo never needs the network: the photo and its text stay on the phone.
     implementation("com.google.mlkit:text-recognition:16.0.1")
 
+    // Nightshift only: Google's LiteRT-LM runtime, which runs Gemma on the phone
+    // for the import's second privacy pass. The model itself (3.7 GB) is not in
+    // the APK; Settings downloads it once. UroDay doesn't carry the runtime.
+    "nightshiftImplementation"("com.google.ai.edge.litertlm:litertlm-android:latest.release")
+
     testImplementation("junit:junit:4.13.2")
 }

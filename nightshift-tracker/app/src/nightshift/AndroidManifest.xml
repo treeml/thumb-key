@@ -6,4 +6,12 @@
          res/xml/network_security_config.xml allows HTTPS with system CAs only. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- LiteRT-LM's GPU path for the on-phone Gemma scrub. Optional: without
+         them it falls back to the CPU. The model download itself runs in
+         Android's DownloadManager, not in this app. -->
+    <application>
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+    </application>
+
 </manifest>

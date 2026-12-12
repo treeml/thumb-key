@@ -54,6 +54,19 @@ filed on the bed, with initials and MRN put back on the phone. Without a
 key, or offline, the job is saved as "AI pending" with a Retry button.
 The key is set in Settings → AI IMPORT and stored with Android Keystore.
 
+**On-phone Gemma check (Phase 2).** After the rules scrub, Gemma 4 E4B
+runs on the phone through Google's LiteRT-LM (GPU, CPU fallback) and lists
+anything else that could identify someone: a relative's first name, a
+suburb, a workplace. Code, not the model, swaps each listed string for a
+placeholder, and only if it is really in the text, so the model can remove
+but never add. Its finds join the leak check, and Send waits until it has
+finished (or you press Skip). The rules scrub always runs first and stays in
+force if Gemma is off, missing or fails. The model (3.7 GB, Apache-2.0) is
+not in the APK: Settings → AI IMPORT → Download model fetches it once from
+Hugging Face through Android's DownloadManager (Wi-Fi only by default),
+into the app's own files folder. That download is the only connection to a
+host other than `api.anthropic.com`, and it carries no patient data.
+
 Test build that installs beside the real app with its own empty data:
 `./gradlew assembleNightshiftRelease -PaiTest` (app name "Nightshift AI test").
 

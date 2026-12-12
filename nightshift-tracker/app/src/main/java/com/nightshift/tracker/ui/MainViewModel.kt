@@ -11,7 +11,10 @@ import com.nightshift.tracker.NightshiftApp
 import com.nightshift.tracker.ai.AiFactory
 import com.nightshift.tracker.ai.AiPrefs
 import com.nightshift.tracker.ai.deidentify
+import com.nightshift.tracker.ai.GemmaModel
+import com.nightshift.tracker.ai.GemmaScrubber
 import com.nightshift.tracker.ai.ImportClient
+import com.nightshift.tracker.ai.applyFound
 import com.nightshift.tracker.ai.ImportPrefs
 import com.nightshift.tracker.ai.ImportResult
 import com.nightshift.tracker.ai.LocalFields
@@ -1030,10 +1033,35 @@ class MainViewModel(
         val identity: LocalIdentity,
         /** The camera file, kept only when the keep-photo setting is on. */
         val photoName: String?,
+        /** Where the on-phone Gemma pass is up to for this draft. */
+        val gemma: GemmaState = GemmaState.Off,
+        /** Strings Gemma had removed; the leak check makes sure they stay out. */
+        val gemmaRemoved: List<String> = emptyList(),
+        /** Tells drafts apart, so a late Gemma result never lands on a newer photo. */
+        val serial: Long = 0,
     ) {
-        val leaks: List<String> get() = leakCheck(text, identity)
+        val leaks: List<String> get() = leakCheck(text, identity, gemmaRemoved)
         val removed: Int get() = PLACEHOLDER.findAll(text).count()
+
+        /** Send waits while Gemma is still reading, so nothing goes before its pass. */
+        val canSend: Boolean get() = leaks.isEmpty() && gemma !is GemmaState.Running
     }
+
+    sealed interface GemmaState {
+        /** Switched off in Settings, or not in this build. */
+        data object Off : GemmaState
+
+        /** On, but the model isn't downloaded yet. */
+        data object Missing : GemmaState
+
+        data object Running : GemmaState
+
+        data class Done(val removed: Int, val seconds: Double) : GemmaState
+
+        data class Failed(val reason: String) : GemmaState
+    }
+
+    private var importSerial = 0L
 
     val importDraft = MutableStateFlow<ImportDraft?>(null)
 
@@ -1049,7 +1077,50 @@ class MainViewModel(
         val identity = parseIdentity(ocr, ImportPrefs.mrnDigits(app))
         val body = scanToTaskText(ocr).ifBlank { ocr }
         val scrubbed = scrubForImport(body, identity)
-        importDraft.value = ImportDraft(scrubbed, scrubbed.text, identity, photoName)
+        val serial = ++importSerial
+        val gemma =
+            when {
+                !GemmaScrubber.available || !ImportPrefs.gemmaOn(app) -> GemmaState.Off
+                !GemmaModel.isReady(app) -> GemmaState.Missing
+                else -> GemmaState.Running
+            }
+        importDraft.value = ImportDraft(scrubbed, scrubbed.text, identity, photoName, gemma = gemma, serial = serial)
+        if (gemma == GemmaState.Running) runGemma(serial)
+    }
+
+    /**
+     * Second pass, on the phone: Gemma lists what else could identify someone
+     * and each item becomes a placeholder in the text the review screen shows.
+     * The rules scrub above has already run and stays in force whatever happens
+     * here. If Gemma fails, the screen says so and the rules scrub stands alone.
+     */
+    private fun runGemma(serial: Long) =
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val before = importDraft.value?.takeIf { it.serial == serial } ?: return@launch
+            val outcome = GemmaScrubber.find(app, before.text)
+            val draft = importDraft.value?.takeIf { it.serial == serial } ?: return@launch
+            importDraft.value =
+                when (outcome) {
+                    is GemmaScrubber.Outcome.Failed -> draft.copy(gemma = GemmaState.Failed(outcome.reason))
+                    is GemmaScrubber.Outcome.Ok -> {
+                        // Applied to the text as it is now, so taps made while Gemma read are kept.
+                        val pass = applyFound(draft.text, draft.scrubbed.placeholders, draft.identity, outcome.found)
+                        draft.copy(
+                            text = pass.text,
+                            scrubbed = draft.scrubbed.copy(placeholders = draft.scrubbed.placeholders + pass.added),
+                            gemma = GemmaState.Done(pass.removed.size, outcome.millis / 1000.0),
+                            gemmaRemoved = draft.gemmaRemoved + pass.removed,
+                        )
+                    }
+                }
+        }
+
+    /** Send without waiting for Gemma, after it failed or when the user chooses to skip it. */
+    fun skipGemma() {
+        importDraft.value = importDraft.value?.let {
+            if (it.gemma is GemmaState.Running) it.copy(gemma = GemmaState.Failed("Skipped")) else it
+        }
     }
 
     fun blankImportWord(offset: Int) {
@@ -1070,7 +1141,7 @@ class MainViewModel(
         viewModelScope.launch {
             val draft = importDraft.value ?: return@launch
             // Fail closed: the button is disabled too, but check again here.
-            if (draft.leaks.isNotEmpty()) return@launch
+            if (!draft.canSend) return@launch
             val shift = activeShift.value ?: return@launch
             importDraft.value = null
             val app = getApplication<Application>()

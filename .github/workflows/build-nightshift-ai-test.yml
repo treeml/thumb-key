@@ -32,6 +32,10 @@ jobs:
         working-directory: nightshift-tracker
         run: ./gradlew testNightshiftDebugUnitTest assembleNightshiftRelease -PaiTest --no-daemon
 
+      - name: Show the LiteRT-LM version in this build
+        working-directory: nightshift-tracker
+        run: ./gradlew :app:dependencies --configuration nightshiftReleaseRuntimeClasspath -PaiTest --no-daemon | grep -i litertlm || true
+
       - name: Rename APK
         run: cp nightshift-tracker/app/build/outputs/apk/nightshift/release/app-nightshift-release.apk nightshift-ai-test.apk
 
@@ -54,4 +58,10 @@ jobs:
             Nightshift app as "Nightshift AI test" with its own empty data,
             so it cannot touch your live shifts. Add an Anthropic API key in
             Settings, AI IMPORT before trying the import.
+
+            On-phone Gemma check: Settings, AI IMPORT, Download model
+            (Gemma 4 E4B, about 3.7 GB, one-off, Wi-Fi only by default).
+            Once it's ready, Gemma reads each scrubbed page on the phone and
+            blanks any other names, places or numbers before the review
+            screen. Without the model the pattern scrub runs alone.
           files: nightshift-ai-test.apk
