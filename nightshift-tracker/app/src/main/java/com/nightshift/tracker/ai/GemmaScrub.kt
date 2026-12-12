@@ -71,6 +71,34 @@ fun gemmaPrompt(text: String): String =
     >>>
     """.trimIndent()
 
+/**
+ * Reads Gemma's reply. Null means the reply could not be read at all, which the
+ * app reports as a failed Gemma pass (the rules scrub still stands).
+ */
+fun parseFound(reply: String): List<Found>? {
+    val start = reply.indexOf('[')
+    val end = reply.lastIndexOf(']')
+    if (start < 0 || end <= start) return null
+    val array =
+        runCatching { JsonParser.parseString(reply.substring(start, end + 1)).asJsonArray }.getOrNull()
+            ?: return null
+    return array.mapNotNull { el ->
+        when {
+            el.isJsonObject -> {
+                val o = el.asJsonObject
+                val t = o.get("t")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?: o.get("text")?.takeIf { it.isJsonPrimitive }?.asString
+                val k = o.get("k")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?: o.get("kind")?.takeIf { it.isJsonPrimitive }?.asString
+                    ?: "other"
+                t?.let { Found(it, k) }
+            }
+            el.isJsonPrimitive -> Found(el.asString, "other")
+            else -> null
+        }
+    }
+}
+
 /** Who Gemma says the page is about, exactly as it copied it. Checked by [mergeIdentity] before use. */
 data class PatientGuess(
     val given: String = "",
