@@ -191,7 +191,10 @@ fun mergeIdentity(
     if (bed.isBlank()) shortCode(guess.bed.removePrefix("Bed").removePrefix("bed").trim())?.let { bed = it; filled += "bed" }
     var age = identity.age
     if (age.isBlank()) {
-        guess.age.filter(Char::isDigit).takeIf { (it.toIntOrNull() ?: 0) in 1..119 && onPage(it) }?.let { age = it; filled += "age" }
+        // Ages sit next to letters ("82M", "82yo"), so only digits count as the edge here.
+        guess.age.filter(Char::isDigit).takeIf {
+            (it.toIntOrNull() ?: 0) in 1..119 && Regex("""(?<!\d)$it(?!\d)""").containsMatchIn(page)
+        }?.let { age = it; filled += "age" }
     }
     var dob = identity.dob
     if (dob.isBlank() && guess.dob.isNotBlank() && page.contains(guess.dob.trim())) dob = guess.dob.trim()
