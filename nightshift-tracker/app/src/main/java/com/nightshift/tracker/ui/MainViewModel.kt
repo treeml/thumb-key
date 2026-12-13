@@ -27,6 +27,7 @@ import com.nightshift.tracker.ai.blankWordAt
 import com.nightshift.tracker.ai.TidyJob
 import com.nightshift.tracker.ai.prepareTidy
 import com.nightshift.tracker.ai.restoreLine
+import com.nightshift.tracker.ai.tidiedText
 import com.nightshift.tracker.ai.tidyUserMessage
 import com.nightshift.tracker.alarm.Nudges
 import com.nightshift.tracker.ai.TapField
@@ -223,6 +224,12 @@ class MainViewModel(
             handoverText.value = ""
             handoverBuiltFor = null
             preTidyText.value = null
+            UndoStore.clear(getApplication())
+            undoShiftId = null
+            undoSteps.clear()
+            beforeTidy.clear()
+            undoLabel.value = null
+            canRestoreTidy.value = false
             screen.value = Screen.Home
         }
 
@@ -1308,19 +1315,64 @@ class MainViewModel(
 
     private val undoSteps = ArrayDeque<UndoStep>()
 
+    /** Each job as it was before the first Tidy this shift, for "Restore from before Tidy". */
+    private val beforeTidy = linkedMapOf<String, Job>()
+
+    /** Which shift [undoSteps] belong to. */
+    private var undoShiftId: String? = null
+
     /** What Undo on the board would put back, or null when there is nothing to undo. */
     val undoLabel = MutableStateFlow<String?>(null)
 
-    /** Keeps the jobs as they were before a change, so Undo can put them back. Last 20 changes. */
+    /** True once a Tidy has run this shift, so the board can be put back as it was. */
+    val canRestoreTidy = MutableStateFlow(false)
+
+    init {
+        // Declared after everything loadUndo touches, so it is safe to run straight away.
+        viewModelScope.launch { activeShift.collect { loadUndo(it?.id) } }
+    }
+
+    /** Undo is kept for the whole shift, on disk, so it outlasts the screen and the app. */
+    private fun loadUndo(shiftId: String?) {
+        if (shiftId == undoShiftId) return
+        undoShiftId = shiftId
+        undoSteps.clear()
+        beforeTidy.clear()
+        if (shiftId != null) {
+            val saved = UndoStore.load(getApplication(), shiftId)
+            saved.steps.forEach { undoSteps.addLast(UndoStep(it.label, it.jobs, it.created)) }
+            beforeTidy.putAll(saved.beforeTidy)
+        }
+        undoLabel.value = undoSteps.lastOrNull()?.label
+        canRestoreTidy.value = beforeTidy.isNotEmpty()
+    }
+
+    private fun saveUndo() {
+        val shiftId = undoShiftId ?: return
+        val saved =
+            UndoStore.Saved(
+                steps = undoSteps.map { UndoStore.Step(it.label, it.jobs, it.created) },
+                beforeTidy = LinkedHashMap(beforeTidy),
+            )
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { UndoStore.save(getApplication(), shiftId, saved) }
+    }
+
+    /** Keeps the jobs as they were before a change, so Undo can put them back. Last 60 changes this shift. */
     private fun rememberForUndo(
         label: String,
         before: List<Job>,
         created: List<String> = emptyList(),
     ) {
         if (before.isEmpty() && created.isEmpty()) return
+        if (undoShiftId == null) loadUndo(activeShift.value?.id)
         undoSteps.addLast(UndoStep(label, before, created))
-        while (undoSteps.size > 20) undoSteps.removeFirst()
+        while (undoSteps.size > 60) undoSteps.removeFirst()
         undoLabel.value = label
+        if (label == "Tidy") {
+            before.forEach { beforeTidy.putIfAbsent(it.id, it) }
+            canRestoreTidy.value = beforeTidy.isNotEmpty()
+        }
+        saveUndo()
     }
 
     /** One step back: the last change to jobs is undone, then the one before it on the next tap. */
@@ -1328,6 +1380,7 @@ class MainViewModel(
         viewModelScope.launch {
             val step = undoSteps.removeLastOrNull() ?: return@launch
             undoLabel.value = undoSteps.lastOrNull()?.label
+            saveUndo()
             repo.restoreJobs(step.jobs)
             step.created.forEach { id ->
                 val job = repo.jobDao.byId(id) ?: return@forEach
@@ -1336,6 +1389,44 @@ class MainViewModel(
             }
             bumpGeneration()
             snackbarHostState.showSnackbar("Undone: ${step.label.lowercase()}", duration = SnackbarDuration.Short)
+        }
+
+    /**
+     * Puts every tidied job's wording, priority and AI summary back to how it
+     * was before the first Tidy this shift. Done jobs, ticks, timers, photos and
+     * your review are left as they are now. Can itself be undone.
+     */
+    fun restoreBeforeTidy() =
+        viewModelScope.launch {
+            if (beforeTidy.isEmpty()) return@launch
+            val before = mutableListOf<Job>()
+            beforeTidy.values.forEach { saved ->
+                val current = repo.jobDao.byId(saved.id) ?: return@forEach
+                val now = ImportResult.fromJson(current.aiJson)
+                val then = ImportResult.fromJson(saved.aiJson)
+                val ai =
+                    when {
+                        now == null -> saved.aiJson
+                        else ->
+                            now.copy(
+                                summary = then?.summary,
+                                priority = then?.priority,
+                                due_by = then?.due_by,
+                                consult = then?.consult,
+                                original = now.original ?: then?.original,
+                            ).toJson()
+                    }
+                val restored = current.copy(text = saved.text, priority = saved.priority, aiJson = ai)
+                if (restored == current) return@forEach
+                before += current
+                repo.updateJob(restored)
+            }
+            rememberForUndo("Restore from before Tidy", before)
+            bumpGeneration()
+            snackbarHostState.showSnackbar(
+                if (before.isEmpty()) "Board already matches how it was before Tidy." else "Put ${before.size} jobs back to how they were before Tidy.",
+                duration = SnackbarDuration.Short,
+            )
         }
 
     /** Swipe right on the board: urgent, and back again. */
@@ -1362,10 +1453,11 @@ class MainViewModel(
     private suspend fun gemmaCheck(
         app: Application,
         lines: List<Pair<String, String>>,
+        base: Map<String, Map<String, String>> = emptyMap(),
     ): List<com.nightshift.tracker.ai.CheckedLine>? {
         if (!GemmaScrubber.available || !ImportPrefs.gemmaOn(app) || !GemmaModel.isReady(app)) return null
         val outcome = GemmaScrubber.find(app, lines.joinToString("\n") { "${it.first}: ${it.second}" })
-        return (outcome as? GemmaScrubber.Outcome.Ok)?.let { com.nightshift.tracker.ai.checkLines(lines, it.reply.found) }
+        return (outcome as? GemmaScrubber.Outcome.Ok)?.let { com.nightshift.tracker.ai.checkLines(lines, it.reply.found, base) }
     }
 
     /** Who a job is about, for scrubbing: initials, MRN, and the words of a full name on its bed. */
@@ -1429,7 +1521,8 @@ class MainViewModel(
         val beds = repo.bedDao.forShiftOnce(job.shiftId).associateBy { it.id }
         val (initials, mrn, parts) = whoFor(job, beds)
         val message = com.nightshift.tracker.ai.noteUserMessage(r.summary.orEmpty(), review)
-        val scrubbed = prepareTidy(listOf(TidyJob(job.id, message, initials, mrn, parts))).lines
+        val noteBatch = prepareTidy(listOf(TidyJob(job.id, message, initials, mrn, parts)))
+        val scrubbed = noteBatch.lines
         if (scrubbed.isEmpty()) {
             snackbarHostState.showSnackbar("A name or number in your review can't be hidden. Take it out and try again.")
             return@launch
@@ -1437,7 +1530,7 @@ class MainViewModel(
         noting.value = noting.value + jobId
         val checked =
             try {
-                gemmaCheck(app, scrubbed)
+                gemmaCheck(app, scrubbed, noteBatch.restore)
             } catch (e: Exception) {
                 noting.value = noting.value - jobId
                 throw e
@@ -1498,7 +1591,7 @@ class MainViewModel(
             }
             tidying.value = true
             // Names typed into a job have no label to find them by, so Gemma reads every line first.
-            val checked = try { gemmaCheck(app, batch.lines) } finally { tidying.value = false }
+            val checked = try { gemmaCheck(app, batch.lines, batch.restore) } finally { tidying.value = false }
             if (checked == null) {
                 snackbarHostState.showSnackbar(
                     "Tidy needs the on-phone Gemma check (Settings, AI IMPORT) so names you typed are hidden. Nothing sent.",
@@ -1540,22 +1633,27 @@ class MainViewModel(
                         val target = typed.copy(initials = typed.initials.ifBlank { line.nameInitials })
                         val current = repo.jobDao.byId(target.jobId) ?: return@forEach
                         if (current.status == 2) return@forEach
-                        val headline = restoreLine(reidentify(item.summary.orEmpty(), target.initials, target.mrn), line.restore).trim()
-                        if (headline.isBlank()) return@forEach
                         val old = ImportResult.fromJson(current.aiJson)
                         val kept = old?.original ?: current.text
-                        val prefix = if (current.bedId == null && target.initials.isNotBlank()) target.initials + " " else ""
+                        // Claude may reword the job; every name, MRN and ward/bed in your words stays on it.
+                        val restore = line.restore + listOfNotNull(
+                            target.initials.takeIf { it.isNotBlank() }?.let { "[PT]" to it },
+                            target.mrn.takeIf { it.isNotBlank() }?.let { "[MRN]" to it },
+                        ).filter { (k, _) -> k !in line.restore }
+                        val text = tidiedText(kept, item.summary.orEmpty(), restore) ?: return@forEach
+                        val headline = restoreLine(item.summary.orEmpty(), restore).trim()
+                        val consult = item.consult?.takeIf { it.isNotBlank() }?.let { restoreLine(it, restore) }?.takeIf { !PLACEHOLDER.containsMatchIn(it) }
                         val next =
                             (old ?: ImportResult()).copy(
                                 summary = headline,
                                 priority = item.priority,
                                 due_by = item.due_by?.takeIf { it.isNotBlank() } ?: old?.due_by,
-                                consult = item.consult?.takeIf { it.isNotBlank() }?.let { restoreLine(reidentify(it, target.initials, target.mrn), line.restore) },
+                                consult = consult,
                                 original = kept,
                                 model = old?.model ?: ImportPrefs.model(app),
                             )
                         before += current
-                        val updated = current.copy(text = (prefix + headline).trim(), priority = next.priorityLevel, aiJson = next.toJson())
+                        val updated = current.copy(text = text, priority = next.priorityLevel, aiJson = next.toJson())
                         repo.updateJob(updated)
                         val due = next.dueAt(System.currentTimeMillis())
                         if (due != null && current.timerEndAt == null) repo.setJobTimer(updated, due)

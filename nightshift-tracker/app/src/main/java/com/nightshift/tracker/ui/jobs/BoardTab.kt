@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Bed
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Schedule
@@ -149,6 +150,7 @@ fun BoardTab(
     val expanded by AppSettings.expandRows.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val undoLabel = vm.undoLabel.collectAsStateValue()
+    val canRestoreTidy = vm.canRestoreTidy.collectAsStateValue()
     val tidying = vm.tidying.collectAsStateValue()
     val shiftPhotos = vm.shiftPhotos.collectAsStateValue()
     val archivedPhotos = vm.archivedPhotos.collectAsStateValue()
@@ -207,6 +209,14 @@ fun BoardTab(
                                     label = "Undo",
                                     onClick = { vm.undoLast() },
                                     icon = { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(22.dp)) },
+                                )
+                            }
+                            if (canRestoreTidy) {
+                                // Stays all shift: the board as it was before the first Tidy.
+                                BarButton(
+                                    label = "Pre-Tidy",
+                                    onClick = { vm.restoreBeforeTidy() },
+                                    icon = { Icon(Icons.Filled.Restore, contentDescription = "Restore board from before Tidy", modifier = Modifier.size(22.dp)) },
                                 )
                             }
                             BarButton(
