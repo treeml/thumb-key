@@ -37,6 +37,22 @@ private val LABEL_ONLY =
             """Surname|Family\s+name|Given\s+names?|First\s+name|DOB|D\.O\.B|Date\s+of\s+birth|Age)\s*[:#.]?""",
     )
 
+/**
+ * Several photos for one job read as one page: their text one after another,
+ * each photo's label pairs kept. Who and where come from the first photo that
+ * has them, because the parser takes the first match.
+ */
+fun mergeReads(reads: List<OcrRead>): OcrRead =
+    when (reads.size) {
+        0 -> OcrRead("")
+        1 -> reads.first()
+        else ->
+            OcrRead(
+                reads.map { it.text.trim() }.filter { it.isNotBlank() }.joinToString("\n\n"),
+                reads.map { it.pairs.trim() }.filter { it.isNotBlank() }.joinToString("\n"),
+            )
+    }
+
 fun layoutOcr(lines: List<OcrLine>): OcrRead {
     val clean = lines.filter { it.text.isNotBlank() }
     if (clean.isEmpty()) return OcrRead("")

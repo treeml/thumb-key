@@ -14,6 +14,7 @@ import com.google.gson.JsonParser
  */
 const val IMPORT_SYSTEM_PROMPT = """You help a first-year medical intern on night shift at an Australian tertiary hospital (Canberra) sort ward jobs.
 You receive text from a photo of a handover sheet, pager message, EMR screen or referral. Identifiers have been replaced on the intern's phone with placeholders such as [PT], [MRN], [NAME_1], [DATE_1]. Use placeholders as-is if you need them. Never guess what they stand for and never invent names, numbers or dates.
+The text may come from several photos of the same patient, one after another: read them together as one job, use the newest or most specific detail, and never repeat a check.
 Return the job as JSON matching the schema. Be brief: the intern reads this on a phone in a corridor at 3am.
 Rules:
 - summary: what is being asked, as a verb-first headline, max 8 words, AU abbreviations (Hx, Ix, Mx, IDC, TWOC, NBM, K+). For example "Chase K+ result", "Review: chest pain", "Rewrite drug chart". No patient details, no explanation.
@@ -106,6 +107,8 @@ data class ImportResult(
     val model: String? = null,
     /** Set on the phone, not by the model. Never part of a request. */
     val local: LocalFields? = null,
+    /** Your own review of this job, and the DHR note written from it. */
+    val review: JobReview? = null,
 ) {
     /** True once Claude's reply is in; a pending import holds only [local]. */
     val sorted: Boolean get() = !summary.isNullOrBlank()
@@ -353,6 +356,89 @@ data class TidyItem(
 }
 
 private data class TidyReply(val jobs: List<TidyItem>? = null)
+
+/** What you found when you saw the patient, typed rough. The note is Claude's clean copy, identifiers put back on the phone. */
+data class JobReview(
+    val s: String = "",
+    val oe: String = "",
+    val impression: String = "",
+    val plan: String = "",
+    val note: String = "",
+) {
+    /** Enough to write a note from: something seen or heard, and an impression. */
+    val ready: Boolean get() = (s.isNotBlank() || oe.isNotBlank()) && impression.isNotBlank()
+}
+
+const val DHR_NOTE_PROMPT = """You turn an Australian hospital intern's rough ward-review jottings into a clean note to paste into the Digital Health Record (DHR).
+The note must say exactly what the intern wrote, in cleaner words. You are a typist, not a clinician.
+Rules:
+- Never add findings, results, observations, diagnoses, differentials, doses, plans, safety-netting or advice that are not in the jottings. If a section is empty, write "Nil documented" for it; never fill it in.
+- Keep every number, unit, dose, time and placeholder ([PT], [MRN], [LOC], [NAME_1] and so on) exactly as written.
+- Fix spelling, grammar and shorthand into standard Australian ward-note style: terse lines, common abbreviations a colleague expects (HR, BP, RR, SpO2, T, GCS, HS dual, chest clear, SNT, IDC, UO, FBC, UEC, CRP, ECG, Mx, Ix). No prose paragraphs, no filler.
+- The reason for review is context only; use it for the S line opener if the intern wrote nothing else there.
+Write plain text only, no markdown, no bold, no bullets other than "-", in exactly this shape:
+On review:
+S: ...
+O/E: ...
+Impression: ...
+Plan:
+- ...
+No signature, no name, no heading other than those, and nothing before or after the note."""
+
+/** The note request: plain text back, no schema. */
+fun buildNoteRequest(
+    model: String,
+    userMessage: String,
+): JsonObject =
+    JsonObject().apply {
+        addProperty("model", model)
+        addProperty("max_tokens", 1500)
+        addProperty("system", DHR_NOTE_PROMPT)
+        add("output_config", JsonObject().apply { addProperty("effort", "low") })
+        addProperty("fallbacks", "default")
+        add(
+            "messages",
+            JsonArray().apply {
+                add(
+                    JsonObject().apply {
+                        addProperty("role", "user")
+                        addProperty("content", userMessage)
+                    },
+                )
+            },
+        )
+    }
+
+/** The scrubbed text that goes with a note request. */
+fun noteUserMessage(
+    reason: String,
+    review: JobReview,
+): String =
+    buildString {
+        if (reason.isNotBlank()) appendLine("Reason for review: ${reason.trim()}")
+        appendLine("S: ${review.s.trim()}")
+        appendLine("O/E: ${review.oe.trim()}")
+        appendLine("Impression: ${review.impression.trim()}")
+        append("Plan: ${review.plan.trim()}")
+    }
+
+fun parseNoteResponse(body: String): Result<String> =
+    runCatching {
+        val json = JsonParser.parseString(body).asJsonObject
+        when (json.get("stop_reason")?.takeIf { !it.isJsonNull }?.asString) {
+            "refusal" -> error("The model declined this one.")
+            "max_tokens" -> error("The reply was cut off.")
+        }
+        val text =
+            json.getAsJsonArray("content")
+                .mapNotNull { block ->
+                    block.asJsonObject.takeIf { it.get("type")?.asString == "text" }?.get("text")?.asString
+                }.joinToString("")
+                .trim()
+                .replace("**", "")
+        if (!text.startsWith("On review", ignoreCase = true)) error("The note came back in the wrong shape.")
+        text
+    }
 
 fun buildTidyRequest(
     model: String,

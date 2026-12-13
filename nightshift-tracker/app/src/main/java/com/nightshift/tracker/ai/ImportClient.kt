@@ -32,6 +32,13 @@ object ImportClient {
         userMessage: String,
     ): Result<List<TidyItem>> = post(apiKey) { buildTidyRequest(model, userMessage).toString() to ::parseTidyResponse }
 
+    /** A DHR note from your scrubbed review jottings: plain text back. */
+    suspend fun note(
+        apiKey: String,
+        model: String,
+        userMessage: String,
+    ): Result<String> = post(apiKey) { buildNoteRequest(model, userMessage).toString() to ::parseNoteResponse }
+
     private suspend fun <T> post(
         apiKey: String,
         build: () -> Pair<String, (String) -> Result<T>>,

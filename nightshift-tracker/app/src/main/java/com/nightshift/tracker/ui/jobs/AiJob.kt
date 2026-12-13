@@ -53,7 +53,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -587,6 +589,7 @@ fun AiJobSection(
                 color = TextSecondary,
             )
         }
+        ReviewNoteSection(job, r, vm)
         r.original?.takeIf { it.isNotBlank() && it != job.text }?.let {
             SectionLabel("YOUR WORDS")
             Text(it, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
@@ -595,6 +598,95 @@ fun AiJobSection(
             NsAction(if (showSource) "Hide what was sent" else "Show what was sent", { showSource = !showSource })
             if (showSource) Text(src, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         }
+    }
+}
+
+/**
+ * Your review, typed rough, and the DHR note Claude cleans it into. The note says
+ * what you wrote and nothing more; names and numbers are hidden before it goes.
+ */
+@Composable
+private fun ReviewNoteSection(
+    job: Job,
+    r: ImportResult,
+    vm: MainViewModel,
+) {
+    val context = LocalContext.current
+    val noting = vm.noting.collectAsStateValue()
+    var s by remember(job.id) { mutableStateOf(r.review?.s.orEmpty()) }
+    var oe by remember(job.id) { mutableStateOf(r.review?.oe.orEmpty()) }
+    var imp by remember(job.id) { mutableStateOf(r.review?.impression.orEmpty()) }
+    var plan by remember(job.id) { mutableStateOf(r.review?.plan.orEmpty()) }
+    val note = r.review?.note.orEmpty()
+    val review = com.nightshift.tracker.ai.JobReview(s, oe, imp, plan, note)
+    LaunchedEffect(s, oe, imp, plan) {
+        kotlinx.coroutines.delay(700)
+        vm.saveJobReview(job.id, review)
+    }
+    val unticked = r.checkList.size - r.done.orEmpty().count { it in r.checkList.indices }
+
+    SectionLabel("YOUR REVIEW")
+    listOf(
+        Triple("S: what they or the nurse said", s) { v: String -> s = v },
+        Triple("O/E", oe) { v: String -> oe = v },
+        Triple("Impression", imp) { v: String -> imp = v },
+        Triple("Plan", plan) { v: String -> plan = v },
+    ).forEach { (label, value, set) ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = set,
+            label = { Text(label) },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    if (unticked > 0 && review.ready) {
+        Text(
+            "$unticked ${if (unticked == 1) "check" else "checks"} above not ticked yet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = SoonYellow,
+        )
+    }
+    NsAction(
+        when {
+            job.id in noting -> "Writing note…"
+            note.isNotBlank() -> "Rewrite DHR note"
+            else -> "Write DHR note"
+        },
+        { vm.writeNote(job.id, review) },
+        tone = Accent,
+        filled = note.isBlank(),
+        enabled = review.ready && job.id !in noting,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (!review.ready) {
+        Text(
+            "Fill in S or O/E, and Impression, to write the note.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+        )
+    }
+    if (note.isNotBlank()) {
+        SectionLabel("DHR NOTE", tone = Accent)
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(
+                note,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Surface1, RoundedCornerShape(Radius.sm))
+                        .padding(Space.sm),
+            )
+        }
+        NsAction(
+            "Copy note",
+            {
+                com.nightshift.tracker.ui.reviews.copyToClipboard(context, "DHR note", note)
+                Toast.makeText(context, "Note copied", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -621,22 +713,41 @@ fun RowScope.AiImportButton(vm: MainViewModel) {
     val context = LocalContext.current
     var choose by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
+    // Pages read so far for one job, and the camera files that go with them.
+    val pages = remember { mutableStateListOf<com.nightshift.tracker.ai.OcrRead>() }
+    val files = remember { mutableStateListOf<String>() }
+    var askMore by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf(0) }
 
-    fun read(uri: android.net.Uri, cameraFile: String?) {
+    fun finish() {
+        askMore = false
+        if (pages.isEmpty()) return
+        vm.startImport(pages.toList(), files.toList())
+        pages.clear()
+        files.clear()
+    }
+
+    fun read(uri: android.net.Uri, cameraFile: String?, then: () -> Unit) {
+        reading++
         TextScan.readLaidOut(
             context = context,
             uri = uri,
             onDone = { read ->
+                reading--
                 if (read.text.isBlank()) {
                     cameraFile?.let { runCatching { PhotoStore.file(context, it).delete() } }
-                    Toast.makeText(context, "Couldn't read any text", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Couldn't read any text in that photo", Toast.LENGTH_SHORT).show()
                 } else {
-                    vm.startImport(read, cameraFile)
+                    pages += read
+                    cameraFile?.let { files += it }
                 }
+                then()
             },
             onError = { message ->
+                reading--
                 cameraFile?.let { runCatching { PhotoStore.file(context, it).delete() } }
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                then()
             },
         )
     }
@@ -648,36 +759,46 @@ fun RowScope.AiImportButton(vm: MainViewModel) {
             if (name == null) return@rememberLauncherForActivityResult
             if (!taken) {
                 runCatching { PhotoStore.file(context, name).delete() }
+                // Backing out of the camera after a page or two finishes with what you have.
+                if (pages.isNotEmpty()) askMore = true
                 return@rememberLauncherForActivityResult
             }
-            read(PhotoStore.uriFor(context, name), name)
+            read(PhotoStore.uriFor(context, name), name) { if (pages.isNotEmpty()) askMore = true }
         }
+
+    fun shoot() {
+        val name = "scan-" + PhotoStore.newFileName()
+        pending = name
+        runCatching { camera.launch(PhotoStore.uriFor(context, name)) }
+            .onFailure {
+                pending = null
+                Toast.makeText(context, "No camera on this phone", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    // Up to 6 photos at once from the gallery, all for one job.
     val gallery =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) read(uri, null)
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            var left = uris.size
+            uris.forEach { uri -> read(uri, null) { left--; if (left == 0) finish() } }
         }
 
     BarButton(label = "Import", onClick = { choose = true }, icon = { ImportIcon() }, tone = Accent)
     if (choose) {
         AlertDialog(
             onDismissRequest = { choose = false },
-            title = { Text("Import from a photo") },
+            title = { Text("Import from photos") },
             text = {
                 Text(
-                    "The text is read on this phone. You check what would be sent before anything goes to Claude." +
+                    "One job from one or more photos of the same patient. The text is read on this phone." +
                         if (vm.hasImportKey()) "" else "\n\nNo API key yet: add one in Settings, AI IMPORT.",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     choose = false
-                    val name = "scan-" + PhotoStore.newFileName()
-                    pending = name
-                    runCatching { camera.launch(PhotoStore.uriFor(context, name)) }
-                        .onFailure {
-                            pending = null
-                            Toast.makeText(context, "No camera on this phone", Toast.LENGTH_SHORT).show()
-                        }
+                    shoot()
                 }) { Text("Camera") }
             },
             dismissButton = {
@@ -685,6 +806,20 @@ fun RowScope.AiImportButton(vm: MainViewModel) {
                     choose = false
                     gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }) { Text("Gallery") }
+            },
+        )
+    }
+    if (askMore && reading == 0) {
+        AlertDialog(
+            onDismissRequest = { finish() },
+            title = { Text(if (pages.size == 1) "1 photo read" else "${pages.size} photos read") },
+            text = { Text("Add another page for the same patient, or import now.") },
+            confirmButton = { TextButton(onClick = { finish() }) { Text("Import") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    askMore = false
+                    shoot()
+                }) { Text("Add page") }
             },
         )
     }

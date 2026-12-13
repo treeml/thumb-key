@@ -1080,7 +1080,7 @@ class MainViewModel(
         /** Initials, MRN, ward, bed and age as read; editable before saving. */
         val identity: LocalIdentity,
         /** The camera file, kept only when the keep-photo setting is on. */
-        val photoName: String?,
+        val photoNames: List<String>,
         /** Where the on-phone Gemma pass is up to for this draft. */
         val gemma: GemmaState = GemmaState.Off,
         /** Strings Gemma had removed; the leak check makes sure they stay out. */
@@ -1123,8 +1123,10 @@ class MainViewModel(
 
     fun setImportKey(value: String) = ImportPrefs.setApiKey(getApplication(), value)
 
-    fun startImport(read: com.nightshift.tracker.ai.OcrRead, photoName: String?) {
+    fun startImport(reads: List<com.nightshift.tracker.ai.OcrRead>, photoNames: List<String>) {
         val app = getApplication<Application>()
+        // Several photos of one patient are read as one page and become one job.
+        val read = com.nightshift.tracker.ai.mergeReads(reads)
         // Labels paired with the value printed under them help read who and where; they stay on the phone.
         val ocr = if (read.pairs.isBlank()) read.text else read.text + "\n" + read.pairs
         val identity = parseIdentity(ocr, ImportPrefs.mrnDigits(app))
@@ -1138,7 +1140,7 @@ class MainViewModel(
                 else -> GemmaState.Running
             }
         importDraft.value =
-            ImportDraft(scrubbed, scrubbed.text, identity, photoName, gemma = gemma, serial = serial, ocr = ocr, body = body)
+            ImportDraft(scrubbed, scrubbed.text, identity, photoNames, gemma = gemma, serial = serial, ocr = ocr, body = body)
         if (gemma == GemmaState.Running) runGemma(serial)
     }
 
@@ -1244,7 +1246,7 @@ class MainViewModel(
     fun cancelImport() {
         val draft = importDraft.value ?: return
         importDraft.value = null
-        draft.photoName?.let { runCatching { PhotoStore.file(getApplication(), it).delete() } }
+        draft.photoNames.forEach { runCatching { PhotoStore.file(getApplication(), it).delete() } }
     }
 
     fun sendImport(auto: Boolean = false) =
@@ -1280,9 +1282,9 @@ class MainViewModel(
                 ),
             )
             if (ImportPrefs.keepPhoto(app)) {
-                draft.photoName?.let { repo.addPhoto(job.id, it) }
+                draft.photoNames.forEach { repo.addPhoto(job.id, it) }
             } else {
-                draft.photoName?.let { runCatching { PhotoStore.file(app, it).delete() } }
+                draft.photoNames.forEach { runCatching { PhotoStore.file(app, it).delete() } }
             }
             bumpGeneration()
             if (auto) {
@@ -1352,6 +1354,77 @@ class MainViewModel(
      * beyond your level. Your own words are kept on the job. One Undo puts the
      * whole board back.
      */
+    /** Who a job is about, for scrubbing: initials, MRN, and the words of a full name on its bed. */
+    private fun whoFor(
+        job: Job,
+        beds: Map<String, com.nightshift.tracker.data.Bed>,
+    ): Triple<String, String, List<String>> {
+        val bed = job.bedId?.let { beds[it] }
+        val local = ImportResult.fromJson(job.aiJson)?.local
+        val name = bed?.patientName.orEmpty()
+        val initials = local?.initials?.takeIf { it.isNotBlank() } ?: name.takeIf { it.length in 2..3 && it.all(Char::isLetter) }.orEmpty()
+        val mrn = local?.mrn?.takeIf { it.isNotBlank() } ?: bed?.mrn.orEmpty()
+        // A full name on the bed is scrubbed word by word; bare initials are handled as initials.
+        val parts = name.split(Regex("""[\s,.]+""")).filter { it.length >= 3 }
+        return Triple(initials.uppercase(), mrn, parts)
+    }
+
+    // ---- Your review of a job, and the DHR note written from it ----
+
+    /** Jobs whose note is being written now. */
+    val noting = MutableStateFlow<Set<String>>(emptySet())
+
+    fun saveJobReview(
+        jobId: String,
+        review: com.nightshift.tracker.ai.JobReview,
+    ) = viewModelScope.launch {
+        val current = repo.jobDao.byId(jobId) ?: return@launch
+        val r = ImportResult.fromJson(current.aiJson) ?: return@launch
+        if (r.review == review) return@launch
+        repo.updateJob(current.copy(aiJson = r.copy(review = review).toJson()))
+    }
+
+    /**
+     * Opus cleans up your rough review into an "On review / S / O/E / Impression /
+     * Plan" note. It is scrubbed and leak-checked like any import; anything that
+     * still identifies the patient stops it, and nothing is sent.
+     */
+    fun writeNote(
+        jobId: String,
+        review: com.nightshift.tracker.ai.JobReview,
+    ) = viewModelScope.launch {
+        if (jobId in noting.value) return@launch
+        val app = getApplication<Application>()
+        if (!ImportPrefs.hasKey(app)) {
+            snackbarHostState.showSnackbar("Add an API key in Settings to write notes.")
+            return@launch
+        }
+        val job = repo.jobDao.byId(jobId) ?: return@launch
+        val r = ImportResult.fromJson(job.aiJson) ?: return@launch
+        val beds = repo.bedDao.forShiftOnce(job.shiftId).associateBy { it.id }
+        val (initials, mrn, parts) = whoFor(job, beds)
+        val message = com.nightshift.tracker.ai.noteUserMessage(r.summary.orEmpty(), review)
+        val line = prepareTidy(listOf(TidyJob(job.id, message, initials, mrn, parts))).lines.firstOrNull()?.second
+        if (line == null) {
+            snackbarHostState.showSnackbar("A name or number in your review can't be hidden. Take it out and try again.")
+            return@launch
+        }
+        noting.value = noting.value + jobId
+        val result =
+            try {
+                ImportClient.note(ImportPrefs.apiKey(app), ImportPrefs.model(app), line)
+            } finally {
+                noting.value = noting.value - jobId
+            }
+        result
+            .onSuccess { text ->
+                val latest = repo.jobDao.byId(jobId) ?: return@onSuccess
+                val lr = ImportResult.fromJson(latest.aiJson) ?: return@onSuccess
+                val note = reidentify(text, initials, mrn)
+                repo.updateJob(latest.copy(aiJson = lr.copy(review = review.copy(note = note)).toJson()))
+            }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Note failed.") }
+    }
+
     fun tidyBoard() =
         viewModelScope.launch {
             if (tidying.value) return@launch
@@ -1364,16 +1437,7 @@ class MainViewModel(
             val open = repo.jobDao.forShiftOnce(shift.id).filter { it.status != 2 && it.id !in importing.value }
             if (open.isEmpty()) return@launch
             val beds = repo.bedDao.forShiftOnce(shift.id).associateBy { it.id }
-            fun who(job: Job): Triple<String, String, List<String>> {
-                val bed = job.bedId?.let { beds[it] }
-                val local = ImportResult.fromJson(job.aiJson)?.local
-                val name = bed?.patientName.orEmpty()
-                val initials = local?.initials?.takeIf { it.isNotBlank() } ?: name.takeIf { it.length in 2..3 && it.all(Char::isLetter) }.orEmpty()
-                val mrn = local?.mrn?.takeIf { it.isNotBlank() } ?: bed?.mrn.orEmpty()
-                // A full name on the bed is scrubbed word by word; bare initials are handled as initials.
-                val parts = name.split(Regex("""[\s,.]+""")).filter { it.length >= 3 }
-                return Triple(initials.uppercase(), mrn, parts)
-            }
+            fun who(job: Job) = whoFor(job, beds)
             val batch =
                 prepareTidy(
                     open.map { job ->
