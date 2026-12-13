@@ -75,8 +75,10 @@ fun PhotoStrip(
     ownerId: String,
     vm: MainViewModel,
     generation: Int,
+    // Nightshift shows a job's photos (the import photo), kept until End shift.
+    force: Boolean = false,
 ) {
-    if (!BuildConfig.URO) return
+    if (!BuildConfig.URO && !force) return
 
     val context = LocalContext.current
     // remember the flow, not just its value: photosFor builds a new query each
@@ -149,7 +151,7 @@ fun PhotoStrip(
 }
 
 @Composable
-private fun Thumbnail(
+internal fun Thumbnail(
     photo: Photo,
     onClick: () -> Unit,
 ) {
@@ -177,7 +179,7 @@ private fun Thumbnail(
 }
 
 @Composable
-private fun PhotoViewer(
+internal fun PhotoViewer(
     photo: Photo,
     generation: Int,
     onCaption: (String) -> Unit,

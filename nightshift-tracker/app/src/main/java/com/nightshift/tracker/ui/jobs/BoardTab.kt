@@ -24,6 +24,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bed
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Schedule
+import com.nightshift.tracker.ai.ImportPrefs
+import com.nightshift.tracker.ai.ImportResult
+import com.nightshift.tracker.ui.photos.ShiftPhotos
+import com.nightshift.tracker.ui.settings.ShiftSetupDialog
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -138,6 +147,14 @@ fun BoardTab(
     val photoOwners = vm.photoOwners.collectAsStateValue()
     val expanded by AppSettings.expandRows.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val undoLabel = vm.undoLabel.collectAsStateValue()
+    val tidying = vm.tidying.collectAsStateValue()
+    val shiftPhotos = vm.shiftPhotos.collectAsStateValue()
+    var showPhotos by rememberSaveable { mutableStateOf(false) }
+    // One list, most urgent first, with the bed on each row; or the usual list under each bed.
+    var byUrgency by rememberSaveable { mutableStateOf(false) }
+    val hasKey = remember(generation) { ImportPrefs.hasKey(context) }
+    var askSetup by rememberSaveable { mutableStateOf(ImportPrefs.hasKey(context) && ImportPrefs.level(context) == null) }
 
     val watchedLabels =
         beds.filter { it.watch }.map { it.label.trim().uppercase() }.toSet()
@@ -183,6 +200,35 @@ fun BoardTab(
                             tone = Accent,
                         )
                         AiImportButton(vm)
+                        if (hasKey && items.any { it is BoardItem.JobItem }) {
+                            NsAction(
+                                label = if (tidying) "Tidying…" else "Tidy",
+                                onClick = { vm.tidyBoard() },
+                                icon = Icons.Filled.AutoAwesome,
+                                tone = Accent,
+                                enabled = !tidying,
+                            )
+                        }
+                        if (undoLabel != null) {
+                            NsAction(
+                                label = "Undo",
+                                onClick = { vm.undoLast() },
+                                icon = Icons.AutoMirrored.Filled.Undo,
+                            )
+                        }
+                        NsAction(
+                            label = if (byUrgency) "By urgency" else "By bed",
+                            onClick = { byUrgency = !byUrgency },
+                            icon = if (byUrgency) Icons.Filled.Schedule else Icons.Filled.Bed,
+                            filled = byUrgency,
+                        )
+                        if (shiftPhotos.isNotEmpty()) {
+                            NsAction(
+                                label = "Photos ${shiftPhotos.size}",
+                                onClick = { showPhotos = true },
+                                icon = Icons.Filled.PhotoLibrary,
+                            )
+                        }
                         NsAction(
                             label = if (expanded) "Full text" else "One line",
                             onClick = { AppSettings.setExpandRows(context, !expanded) },
@@ -231,6 +277,22 @@ fun BoardTab(
                     }
                 }
 
+                if (byUrgency) {
+                    val bedsByLabel = beds.associateBy { it.label.trim().uppercase() }
+                    val flat =
+                        items
+                            .filter { !watchOnly || it.bedText.trim().uppercase() in watchedLabels }
+                            .filter { focused == null || it.bedText.trim().equals(focused.trim(), ignoreCase = true) }
+                    items(boardOrder(flat, now), key = { it.key }) { item ->
+                        val bed = bedsByLabel[item.bedText.trim().uppercase()]
+                        val tag =
+                            listOfNotNull(
+                                item.bedText.takeIf { it.isNotBlank() }?.let { bedLabel(it) },
+                                bed?.patientName?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                        BoardRow(item = item, vm = vm, now = now, photoOwners = photoOwners, expanded = expanded, bedTag = tag)
+                    }
+                } else {
                 bedGroups.forEach { key ->
                     val groupItems = grouped[key].orEmpty()
                     val bed = beds.firstOrNull { it.label.trim().equals(key, ignoreCase = true) }
@@ -255,6 +317,7 @@ fun BoardTab(
                     items(boardOrder(loose, now), key = { it.key }) { item ->
                         BoardRow(item = item, vm = vm, now = now, photoOwners = photoOwners, expanded = expanded)
                     }
+                }
                 }
 
                 if (doneCount > 0) {
@@ -293,6 +356,9 @@ fun BoardTab(
             onUndoReceipt = { vm.undoCapture() },
         )
     }
+
+    if (showPhotos) ShiftPhotos(vm = vm, generation = generation, onDismiss = { showPhotos = false })
+    if (askSetup) ShiftSetupDialog(onDone = { askSetup = false })
 
     // Looked up live every recomposition, so the dialog always shows and edits
     // the bed as it actually is.
@@ -442,8 +508,12 @@ private fun BoardRow(
     now: Long,
     photoOwners: Set<String> = emptySet(),
     expanded: Boolean = false,
+    bedTag: String? = null,
 ) {
     val tick = rememberTick()
+    val aiJson = (item as? BoardItem.JobItem)?.job?.aiJson
+    val ai = remember(aiJson) { ImportResult.fromJson(aiJson) }
+    val typeIcon = jobTypeIcon(ai?.job_type)
     val due = item.dueAt
     val overdue = isOverdue(due, now)
     val urgency = dueColor(due, item.priority, now)
@@ -464,7 +534,7 @@ private fun BoardRow(
                         tick()
                         val flipped = if (item.priority == 1) 2 else 1
                         when (item) {
-                            is BoardItem.JobItem -> vm.updateJob(item.job.copy(priority = flipped))
+                            is BoardItem.JobItem -> vm.flipPriority(item.job)
                             is BoardItem.ReviewItem -> vm.updateReview(item.review.copy(priority = flipped))
                         }
                         false
@@ -514,6 +584,12 @@ private fun BoardRow(
                     .height(20.dp)
                     .background(urgency, RoundedCornerShape(2.dp)),
             )
+            if (typeIcon != null) {
+                Icon(typeIcon, contentDescription = ai?.job_type, tint = urgency.takeIf { due != null || item.priority == 1 } ?: TextSecondary, modifier = Modifier.size(16.dp))
+            }
+            if (item is BoardItem.JobItem && item.job.id in photoOwners) {
+                Icon(Icons.Filled.PhotoCamera, contentDescription = "Has a photo", tint = TextSecondary, modifier = Modifier.size(14.dp))
+            }
             if (item is BoardItem.ReviewItem) {
                 // The one thing that has to be obvious at a glance: this is a
                 // patient to go and see, not a task to tick off.
@@ -528,15 +604,26 @@ private fun BoardRow(
                     )
                 }
             }
-            Text(
-                item.title,
-                style = MaterialTheme.typography.bodyMedium,
-                // Expanded means every word. A clipped line is fine for
-                // scanning and useless for a job you pasted a result into.
-                maxLines = if (expanded) Int.MAX_VALUE else 1,
-                overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                if (!bedTag.isNullOrBlank()) {
+                    Text(
+                        bedTag,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    // Expanded means every word. A clipped line is fine for
+                    // scanning and useless for a job you pasted a result into.
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
+                    overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+                )
+            }
             if (item.handover) {
                 Icon(
                     Icons.Filled.Flag,
@@ -553,6 +640,7 @@ private fun BoardRow(
                 NsChip("P", MaterialTheme.colorScheme.primary, strong = true)
             }
             if (due != null) {
+                Icon(Icons.Filled.Schedule, contentDescription = null, tint = urgency, modifier = Modifier.size(14.dp))
                 Text(
                     dueText(due, now),
                     style = MaterialTheme.typography.labelMedium,

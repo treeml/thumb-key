@@ -187,6 +187,10 @@ interface PhotoDao {
     @Query("SELECT * FROM photos")
     suspend fun allOnce(): List<Photo>
 
+    /** Every photo, newest first, for the Photos list on the board. */
+    @Query("SELECT * FROM photos ORDER BY createdAt DESC")
+    fun all(): Flow<List<Photo>>
+
     /** Which rounds and reviews carry a photo, for the marker on the board. */
     @Query("SELECT DISTINCT ownerId FROM photos")
     fun ownersWithPhotos(): Flow<List<String>>

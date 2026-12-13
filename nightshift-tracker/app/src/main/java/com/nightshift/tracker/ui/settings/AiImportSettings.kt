@@ -115,6 +115,8 @@ fun AiImportSettings() {
             }
         }
 
+        LevelShiftPicker()
+
         Text("MRN length (digits)", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             OutlinedTextField(
@@ -145,9 +147,10 @@ fun AiImportSettings() {
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Keep the photo with the job", style = MaterialTheme.typography.titleMedium)
+                Text("Keep the photo until End shift", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Off: the camera photo is deleted once its text is read. Gallery photos are never copied.",
+                    "On: kept with the job and in Photos on the board, then deleted at End shift. " +
+                        "Off: deleted once its text is read. Never in the camera roll.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )

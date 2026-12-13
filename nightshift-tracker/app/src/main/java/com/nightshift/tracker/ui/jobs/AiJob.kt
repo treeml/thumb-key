@@ -24,6 +24,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bloodtype
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Healing
+import androidx.compose.material.icons.filled.LocalHospital
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.Opacity
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PersonalInjury
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Vaccines
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -297,6 +314,43 @@ private fun LocalField(
     )
 }
 
+/** One small picture per kind of job, so the board can be read without reading it. */
+fun jobTypeIcon(type: String?): ImageVector? =
+    when (type) {
+        "bloods", "low_bsl" -> Icons.Filled.Bloodtype
+        "ecg", "chest_pain" -> Icons.Filled.MonitorHeart
+        "med_chart" -> Icons.Filled.Medication
+        "deterioration" -> Icons.Filled.Warning
+        "results_review" -> Icons.Filled.Science
+        "cannula" -> Icons.Filled.Vaccines
+        "fluids" -> Icons.Filled.WaterDrop
+        "low_urine_output" -> Icons.Filled.Opacity
+        "fever" -> Icons.Filled.Thermostat
+        "fall" -> Icons.Filled.PersonalInjury
+        "pain" -> Icons.Filled.Healing
+        "family_contact" -> Icons.Filled.People
+        "admission" -> Icons.Filled.LocalHospital
+        "paperwork" -> Icons.Filled.Description
+        "clinical_review" -> Icons.Filled.MedicalServices
+        else -> null
+    }
+
+/** Who to call, with a phone in front so it stands out from the checks. */
+@Composable
+fun ConsultLine(consult: String?) {
+    val who = consult?.trim()?.takeIf { it.isNotBlank() } ?: return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Filled.Phone, contentDescription = "Consult", tint = SoonYellow, modifier = Modifier.size(14.dp))
+        Text(
+            who,
+            style = MaterialTheme.typography.labelMedium,
+            color = SoonYellow,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 /** Under a job row on the board: pending/retry, escalate banner, and the short checks list. */
 @Composable
 fun AiCardLines(
@@ -320,6 +374,7 @@ fun AiCardLines(
         }
         if (!r.sorted) return@Column
         if (r.escalate_now == true) EscalateBanner()
+        ConsultLine(r.consult)
         // Only the short "check, don't miss" list: anything longer is on the job's own screen.
         val checks = r.checkList
         val done = r.done.orEmpty().toSet()
@@ -393,7 +448,7 @@ fun AiJobSection(
     val r = remember(job.aiJson) { ImportResult.fromJson(job.aiJson) } ?: return
     var showSource by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-        SectionLabel("FROM PHOTO", tone = Accent)
+        SectionLabel(if (job.aiSource != null) "FROM PHOTO" else "SORTED BY CLAUDE", tone = Accent)
         if (job.id in importing) {
             Text("Sorting with Claude…", color = TextSecondary)
         } else if (job.aiPending) {
@@ -411,6 +466,7 @@ fun AiJobSection(
             if (r.escalate_now == true) EscalateBanner()
             r.priority_reason?.takeIf { it.isNotBlank() }?.let { Text("${r.priority?.uppercase()}: $it", style = MaterialTheme.typography.bodyMedium) }
             r.due_by?.takeIf { it.isNotBlank() }?.let { Text("Due $it", style = MaterialTheme.typography.bodyMedium, color = UrgentRed) }
+            ConsultLine(r.consult)
             r.checks?.takeIf { it.isNotEmpty() }?.let { checks ->
                 SectionLabel("CHECK, DON'T MISS")
                 val done = r.done.orEmpty().toSet()
@@ -449,6 +505,10 @@ fun AiJobSection(
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
             )
+        }
+        r.original?.takeIf { it.isNotBlank() && it != job.text }?.let {
+            SectionLabel("YOUR WORDS")
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         }
         job.aiSource?.let { src ->
             NsAction(if (showSource) "Hide what was sent" else "Show what was sent", { showSource = !showSource })

@@ -1,6 +1,7 @@
 package com.nightshift.tracker.data
 
 import android.content.Context
+import com.nightshift.tracker.alarm.Nudges
 import com.nightshift.tracker.alarm.TimerAlarms
 import kotlinx.coroutines.CoroutineScope
 import java.util.UUID
@@ -51,6 +52,7 @@ class Repository(
             // Kill any live alarms on this shift before it leaves the board —
             // nothing is worse than a finished shift waking you at 0400.
             jobDao.forShiftOnce(shift.id).forEach { job ->
+                Nudges.cancelAll(context, job.id)
                 if (job.timerEndAt != null) {
                     TimerAlarms.cancel(context, job.id)
                     jobDao.update(job.copy(timerEndAt = null))
@@ -69,7 +71,8 @@ class Repository(
             val owners =
                 (
                     reviewDao.forShiftOnce(shift.id).map { it.id } +
-                        wardRoundDao.forShiftOnce(shift.id).map { it.id }
+                        wardRoundDao.forShiftOnce(shift.id).map { it.id } +
+                        jobDao.forShiftOnce(shift.id).map { it.id }
                 ).toSet()
             photoDao.allOnce().filter { it.ownerId in owners }.forEach { photo ->
                 PhotoStore.delete(context, photo.fileName)
@@ -321,12 +324,14 @@ class Repository(
     /** Done: hide from the active list; kill any running timer with it. */
     suspend fun completeJob(job: Job) =
         commit {
+            Nudges.cancelAll(context, job.id)
             if (job.timerEndAt != null) TimerAlarms.cancel(context, job.id)
             jobDao.update(job.copy(status = 2, timerEndAt = null))
         }
 
     suspend fun deleteJob(job: Job) =
         commit {
+            Nudges.cancelAll(context, job.id)
             if (job.timerEndAt != null) TimerAlarms.cancel(context, job.id)
             jobDao.delete(job.id)
         }
@@ -335,19 +340,28 @@ class Repository(
     suspend fun restoreJob(job: Job) =
         commit {
             jobDao.upsert(job)
-            job.timerEndAt?.let { end ->
-                if (end > System.currentTimeMillis()) {
-                    TimerAlarms.schedule(context, job.id, job.text, end)
-                }
+            // The alarm follows the restored row: on if it had a future time, off if not.
+            val end = job.timerEndAt
+            if (end != null && end > System.currentTimeMillis() && job.status != 2) {
+                TimerAlarms.schedule(context, job.id, job.text, end)
+                Nudges.scheduleDue(context, job.id, end)
+            } else {
+                TimerAlarms.cancel(context, job.id)
+                Nudges.cancelDue(context, job.id)
             }
         }
+
+    /** Undo for several jobs at once, such as a tidy. */
+    suspend fun restoreJobs(jobs: List<Job>) = jobs.forEach { restoreJob(it) }
 
     suspend fun setJobTimer(job: Job, endAt: Long?) =
         commit {
             if (endAt == null) {
                 TimerAlarms.cancel(context, job.id)
+                Nudges.cancelDue(context, job.id)
             } else {
                 TimerAlarms.schedule(context, job.id, job.text, endAt)
+                Nudges.scheduleDue(context, job.id, endAt)
             }
             jobDao.update(job.copy(timerEndAt = endAt))
         }

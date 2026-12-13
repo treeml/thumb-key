@@ -117,7 +117,10 @@ class BootReceiver : BroadcastReceiver() {
                 val db = AppDatabase.get(context)
                 db.jobDao().withTimers().forEach { job ->
                     val end = job.timerEndAt ?: return@forEach
-                    if (end > now) TimerAlarms.schedule(context, job.id, job.text, end)
+                    if (end > now) {
+                        TimerAlarms.schedule(context, job.id, job.text, end)
+                        Nudges.scheduleDue(context, job.id, end)
+                    }
                 }
                 db.reviewDao().withReminders().forEach { review ->
                     val at = review.remindAt ?: return@forEach

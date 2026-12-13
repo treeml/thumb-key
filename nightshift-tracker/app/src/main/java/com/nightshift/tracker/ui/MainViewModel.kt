@@ -24,6 +24,10 @@ import com.nightshift.tracker.ai.LocalIdentity
 import com.nightshift.tracker.ai.PLACEHOLDER
 import com.nightshift.tracker.ai.Scrubbed
 import com.nightshift.tracker.ai.blankWordAt
+import com.nightshift.tracker.ai.TidyJob
+import com.nightshift.tracker.ai.prepareTidy
+import com.nightshift.tracker.ai.tidyUserMessage
+import com.nightshift.tracker.alarm.Nudges
 import com.nightshift.tracker.ai.TapField
 import com.nightshift.tracker.ai.tapValue
 import com.nightshift.tracker.ai.wordRangeAt
@@ -248,6 +252,7 @@ class MainViewModel(
      */
     fun completeJob(job: Job) =
         viewModelScope.launch {
+            rememberForUndo("Job done", listOf(job))
             repo.completeJob(job)
             undoSnackbar("Job done") { repo.restoreJob(job) }
         }
@@ -262,10 +267,15 @@ class MainViewModel(
 
     fun reopenReview(review: Review) = viewModelScope.launch { repo.updateReview(review.copy(done = false)) }
 
-    fun setJobTimer(job: Job, endAt: Long?) = viewModelScope.launch { repo.setJobTimer(job, endAt) }
+    fun setJobTimer(job: Job, endAt: Long?) =
+        viewModelScope.launch {
+            rememberForUndo("Time changed", listOf(job))
+            repo.setJobTimer(job, endAt)
+        }
 
     fun deleteJobWithUndo(job: Job) =
         viewModelScope.launch {
+            rememberForUndo("Job deleted", listOf(job))
             repo.deleteJob(job)
             undoSnackbar("Job deleted") { repo.restoreJob(job) }
         }
@@ -323,6 +333,7 @@ class MainViewModel(
     fun snoozeJob(job: Job, minutes: Int) =
         viewModelScope.launch {
             val base = maxOf(System.currentTimeMillis(), job.timerEndAt ?: 0L)
+            rememberForUndo("Snoozed", listOf(job))
             repo.setJobTimer(job, base + minutes * 60_000L)
         }
 
@@ -709,6 +720,13 @@ class MainViewModel(
                 repo.setJobTimer(before, before.timerEndAt)
             }
         }
+
+    /** This shift's job photos, newest first, each with its job: the Photos list on the board. */
+    val shiftPhotos: StateFlow<List<Pair<Photo, Job>>> =
+        combine(repo.photoDao.all(), jobs) { photos, js ->
+            val byId = js.associateBy { it.id }
+            photos.mapNotNull { p -> byId[p.ownerId]?.let { p to it } }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Rounds and reviews that have a photo attached — a marker on the board. */
     val photoOwners: StateFlow<Set<String>> =
@@ -1238,6 +1256,145 @@ class MainViewModel(
 
     fun retryImport(job: Job) = viewModelScope.launch { runImport(job.id) }
 
+    // ---- Undo: step back through recent changes to jobs ----
+
+    private data class UndoStep(val label: String, val jobs: List<Job>)
+
+    private val undoSteps = ArrayDeque<UndoStep>()
+
+    /** What Undo on the board would put back, or null when there is nothing to undo. */
+    val undoLabel = MutableStateFlow<String?>(null)
+
+    /** Keeps the jobs as they were before a change, so Undo can put them back. Last 20 changes. */
+    private fun rememberForUndo(
+        label: String,
+        before: List<Job>,
+    ) {
+        if (before.isEmpty()) return
+        undoSteps.addLast(UndoStep(label, before))
+        while (undoSteps.size > 20) undoSteps.removeFirst()
+        undoLabel.value = label
+    }
+
+    /** One step back: the last change to jobs is undone, then the one before it on the next tap. */
+    fun undoLast() =
+        viewModelScope.launch {
+            val step = undoSteps.removeLastOrNull() ?: return@launch
+            undoLabel.value = undoSteps.lastOrNull()?.label
+            repo.restoreJobs(step.jobs)
+            bumpGeneration()
+            snackbarHostState.showSnackbar("Undone: ${step.label.lowercase()}", duration = SnackbarDuration.Short)
+        }
+
+    /** Swipe right on the board: urgent, and back again. */
+    fun flipPriority(job: Job) =
+        viewModelScope.launch {
+            rememberForUndo(if (job.priority == 1) "Back to normal" else "Marked urgent", listOf(job))
+            repo.updateJob(job.copy(priority = if (job.priority == 1) 2 else 1))
+        }
+
+    // ---- AI tidy: Claude re-sorts the whole board ----
+
+    val tidying = MutableStateFlow(false)
+
+    /**
+     * Sends every open job, scrubbed on the phone, for Claude to give each a short
+     * headline, a priority, a due time if one is written, and a consult if it's
+     * beyond your level. Your own words are kept on the job. One Undo puts the
+     * whole board back.
+     */
+    fun tidyBoard() =
+        viewModelScope.launch {
+            if (tidying.value) return@launch
+            val app = getApplication<Application>()
+            val shift = activeShift.value ?: return@launch
+            if (!ImportPrefs.hasKey(app)) {
+                snackbarHostState.showSnackbar("Add an API key in Settings to use Tidy.")
+                return@launch
+            }
+            val open = repo.jobDao.forShiftOnce(shift.id).filter { it.status != 2 && it.id !in importing.value }
+            if (open.isEmpty()) return@launch
+            val beds = repo.bedDao.forShiftOnce(shift.id).associateBy { it.id }
+            fun who(job: Job): Triple<String, String, List<String>> {
+                val bed = job.bedId?.let { beds[it] }
+                val local = ImportResult.fromJson(job.aiJson)?.local
+                val name = bed?.patientName.orEmpty()
+                val initials = local?.initials?.takeIf { it.isNotBlank() } ?: name.takeIf { it.length in 2..3 && it.all(Char::isLetter) }.orEmpty()
+                val mrn = local?.mrn?.takeIf { it.isNotBlank() } ?: bed?.mrn.orEmpty()
+                // A full name on the bed is scrubbed word by word; bare initials are handled as initials.
+                val parts = name.split(Regex("""[\s,.]+""")).filter { it.length >= 3 }
+                return Triple(initials.uppercase(), mrn, parts)
+            }
+            val batch =
+                prepareTidy(
+                    open.map { job ->
+                        val (initials, mrn, parts) = who(job)
+                        // Tidy works from your own words where it has them, not an earlier headline.
+                        val words = ImportResult.fromJson(job.aiJson)?.original ?: job.text
+                        TidyJob(job.id, words, initials, mrn, parts)
+                    },
+                )
+            if (batch.lines.isEmpty()) {
+                snackbarHostState.showSnackbar("Nothing to tidy that can leave the phone safely.")
+                return@launch
+            }
+            tidying.value = true
+            val result =
+                try {
+                    ImportClient.tidy(
+                        apiKey = ImportPrefs.apiKey(app),
+                        model = ImportPrefs.model(app),
+                        userMessage =
+                            tidyUserMessage(
+                                importClock.format(Date()),
+                                shift.pod,
+                                batch.lines,
+                                ImportPrefs.level(app),
+                                ImportPrefs.shiftType(app),
+                            ),
+                    )
+                } finally {
+                    tidying.value = false
+                }
+            result
+                .onSuccess { items ->
+                    val before = mutableListOf<Job>()
+                    var changed = 0
+                    items.forEach { item ->
+                        val target = batch.ids[item.id ?: return@forEach] ?: return@forEach
+                        val current = repo.jobDao.byId(target.jobId) ?: return@forEach
+                        if (current.status == 2) return@forEach
+                        val headline = reidentify(item.summary.orEmpty(), target.initials, target.mrn).trim()
+                        if (headline.isBlank()) return@forEach
+                        val old = ImportResult.fromJson(current.aiJson)
+                        val kept = old?.original ?: current.text
+                        val prefix = if (current.bedId == null && target.initials.isNotBlank()) target.initials + " " else ""
+                        val next =
+                            (old ?: ImportResult()).copy(
+                                summary = headline,
+                                priority = item.priority,
+                                due_by = item.due_by?.takeIf { it.isNotBlank() } ?: old?.due_by,
+                                consult = item.consult?.takeIf { it.isNotBlank() }?.let { reidentify(it, target.initials, target.mrn) },
+                                original = kept,
+                                model = old?.model ?: ImportPrefs.model(app),
+                            )
+                        before += current
+                        val updated = current.copy(text = (prefix + headline).trim(), priority = next.priorityLevel, aiJson = next.toJson())
+                        repo.updateJob(updated)
+                        val due = next.dueAt(System.currentTimeMillis())
+                        if (due != null && current.timerEndAt == null) repo.setJobTimer(updated, due)
+                        changed++
+                    }
+                    rememberForUndo("Tidy", before)
+                    bumpGeneration()
+                    val left = if (batch.skipped.isEmpty()) "" else " ${batch.skipped.size} left as they were (couldn't be cleaned)."
+                    val res = snackbarHostState.showSnackbar("Tidied $changed jobs.$left", actionLabel = "UNDO", duration = SnackbarDuration.Long)
+                    if (res == SnackbarResult.ActionPerformed) undoLast()
+                }.onFailure { e ->
+                    snackbarHostState.showSnackbar("Tidy didn't run: ${e.message ?: "error"}. Nothing changed.", duration = SnackbarDuration.Long)
+                }
+        }
+
     fun toggleWorkupStep(job: Job, index: Int) =
         viewModelScope.launch {
             val current = repo.jobDao.byId(job.id) ?: return@launch
@@ -1291,7 +1448,7 @@ class MainViewModel(
                 ImportClient.import(
                     apiKey = ImportPrefs.apiKey(app),
                     model = ImportPrefs.model(app),
-                    userMessage = importUserMessage(importClock.format(Date()), pod, source),
+                    userMessage = importUserMessage(importClock.format(Date()), pod, source, ImportPrefs.level(app), ImportPrefs.shiftType(app)),
                 )
             } finally {
                 importing.value = importing.value - jobId
@@ -1311,7 +1468,9 @@ class MainViewModel(
                         aiJson = sorted.toJson(),
                         aiPending = false,
                     )
+                rememberForUndo("Claude sorted a job", listOf(current))
                 repo.updateJob(updated)
+                if (Nudges.isChase(sorted.job_type, text)) Nudges.scheduleChase(app, updated.id)
                 // A time on the page becomes the job's alarm, as a typed "0400" does.
                 // One you set yourself while it was sorting stays.
                 val due = sorted.dueAt(System.currentTimeMillis())

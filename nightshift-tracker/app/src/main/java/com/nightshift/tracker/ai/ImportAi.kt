@@ -309,7 +309,7 @@ fun inventedPlaceholders(
 
 // ---- AI tidy: the whole board in one call ----
 
-const val TIDY_SYSTEM_PROMPT = """You tidy a doctor's job list on a hospital shift in Australia (Canberra).
+const val BOARD_TIDY_PROMPT = """You tidy a doctor's job list on a hospital shift in Australia (Canberra).
 You get the open jobs, one per line, each starting with an id like J3. Identifiers have been replaced on the phone with placeholders such as [PT], [MRN], [NAME_1]. Use them as-is; never guess what they stand for and never invent names, numbers or dates.
 For every job return:
 - id: the same id.
@@ -319,7 +319,7 @@ For every job return:
 - consult: who to call if it is beyond the clinician's level in the first line, max 8 words, else an empty string.
 Return every job exactly once. Tailor priority to the clinician's level and shift in the first line."""
 
-const val TIDY_SCHEMA = """{
+const val BOARD_TIDY_SCHEMA = """{
   "type": "object",
   "additionalProperties": false,
   "required": ["jobs"],
@@ -359,9 +359,9 @@ fun buildTidyRequest(
     userMessage: String,
 ): JsonObject =
     buildImportRequest(model, userMessage).apply {
-        addProperty("system", TIDY_SYSTEM_PROMPT)
+        addProperty("system", BOARD_TIDY_PROMPT)
         addProperty("max_tokens", 6000)
-        getAsJsonObject("output_config").getAsJsonObject("format").add("schema", JsonParser.parseString(TIDY_SCHEMA))
+        getAsJsonObject("output_config").getAsJsonObject("format").add("schema", JsonParser.parseString(BOARD_TIDY_SCHEMA))
     }
 
 /** The tidy's reply, checked like an import: anything malformed is an error and nothing changes. */

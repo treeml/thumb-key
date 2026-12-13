@@ -43,6 +43,7 @@ import com.nightshift.tracker.ui.capture.bedLabel
 import com.nightshift.tracker.ui.capture.scanToTaskText
 import com.nightshift.tracker.ui.capture.TextScan
 import com.nightshift.tracker.data.PhotoStore
+import com.nightshift.tracker.ui.photos.PhotoStrip
 import com.nightshift.tracker.ui.components.ArmedDeleteButton
 import com.nightshift.tracker.ui.components.DbTextField
 import com.nightshift.tracker.ui.components.DueTimeDialog
@@ -262,6 +263,8 @@ fun JobDetailScreen(
             }
 
             if (job.aiJson != null) AiJobSection(job, vm)
+
+            PhotoStrip(ownerId = job.id, vm = vm, generation = generation, force = true)
 
             TeamSection(vm = vm, selected = job.team, onSelect = { vm.setJobTeam(job.id, it) })
 

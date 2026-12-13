@@ -25,11 +25,13 @@ object ImportPrefs {
     private const val KEY_MODEL = "model"
     private const val KEY_MRN_MIN = "mrn_min"
     private const val KEY_MRN_MAX = "mrn_max"
-    private const val KEY_KEEP_PHOTO = "keep_photo"
+    // A new key, so the photo is kept by default even where the old "off" was saved.
+    private const val KEY_KEEP_PHOTO = "keep_photo_until_end"
     private const val KEY_GEMMA = "gemma_on"
     private const val KEY_GEMMA_WIFI = "gemma_wifi_only"
     private const val KEY_LEVEL = "level"
     private const val KEY_SHIFT_TYPE = "shift_type"
+    private const val KEY_NUDGES = "nudges_on"
     private const val ALIAS = "nightshift_api_key"
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -49,7 +51,7 @@ object ImportPrefs {
     fun setMrnDigits(context: Context, range: IntRange) =
         prefs(context).edit().putInt(KEY_MRN_MIN, range.first).putInt(KEY_MRN_MAX, range.last).apply()
 
-    fun keepPhoto(context: Context): Boolean = prefs(context).getBoolean(KEY_KEEP_PHOTO, false)
+    fun keepPhoto(context: Context): Boolean = prefs(context).getBoolean(KEY_KEEP_PHOTO, true)
 
     fun setKeepPhoto(context: Context, keep: Boolean) = prefs(context).edit().putBoolean(KEY_KEEP_PHOTO, keep).apply()
 
@@ -71,6 +73,11 @@ object ImportPrefs {
     fun shiftType(context: Context): String? = prefs(context).getString(KEY_SHIFT_TYPE, null)?.takeIf { it in SHIFT_TYPES }
 
     fun setShiftType(context: Context, type: String) = prefs(context).edit().putString(KEY_SHIFT_TYPE, type).apply()
+
+    /** Due-soon and have-you-chased reminders. On unless you turn them off. */
+    fun nudgesOn(context: Context): Boolean = prefs(context).getBoolean(KEY_NUDGES, true)
+
+    fun setNudgesOn(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_NUDGES, on).apply()
 
     fun hasKey(context: Context): Boolean = prefs(context).contains(KEY_CIPHER)
 
