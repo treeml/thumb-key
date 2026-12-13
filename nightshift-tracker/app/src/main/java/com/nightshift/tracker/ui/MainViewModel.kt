@@ -728,6 +728,30 @@ class MainViewModel(
             photos.mapNotNull { p -> byId[p.ownerId]?.let { p to it } }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** A job photo from a finished shift: kept on the phone until you delete it. */
+    data class ArchivedPhoto(val photo: Photo, val job: Job, val shift: Shift)
+
+    /** Job photos from shifts you have ended, newest first: the Archive in Photos. */
+    val archivedPhotos: StateFlow<List<ArchivedPhoto>> =
+        combine(repo.photoDao.all(), repo.shiftDao.archivedShifts()) { photos, shifts ->
+            val shiftById = shifts.associateBy { it.id }
+            val jobById = repo.jobDao.allOnce().associateBy { it.id }
+            photos.mapNotNull { p ->
+                val job = jobById[p.ownerId] ?: return@mapNotNull null
+                val shift = shiftById[job.shiftId] ?: return@mapNotNull null
+                ArchivedPhoto(p, job, shift)
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** "Delete archive": every archived job photo, for good. Asked first on screen. */
+    fun deleteArchivedPhotos() =
+        viewModelScope.launch {
+            val all = archivedPhotos.value.map { it.photo }
+            if (all.isEmpty()) return@launch
+            repo.deletePhotosForGood(all)
+            snackbarHostState.showSnackbar("Deleted ${all.size} archived photos.")
+        }
+
     /** Rounds and reviews that have a photo attached — a marker on the board. */
     val photoOwners: StateFlow<Set<String>> =
         repo.photoDao

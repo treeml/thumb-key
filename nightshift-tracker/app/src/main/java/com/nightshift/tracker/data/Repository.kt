@@ -64,15 +64,14 @@ class Repository(
                     reviewDao.upsert(review.copy(remindAt = null))
                 }
             }
-            // Clinical photos do not outlive the shift they were taken on.
-            // They exist to get you through the night, and the longer a
-            // picture of a wound sits on a personal phone the less defensible
-            // it is. The note it informed stays; the image goes.
+            // Review and round photos do not outlive the shift they were taken on.
+            // Job photos (imports) go to the Photos archive instead, on this phone
+            // only, because Grae asked to be able to look back at them; he can
+            // delete them from the archive at any time.
             val owners =
                 (
                     reviewDao.forShiftOnce(shift.id).map { it.id } +
-                        wardRoundDao.forShiftOnce(shift.id).map { it.id } +
-                        jobDao.forShiftOnce(shift.id).map { it.id }
+                        wardRoundDao.forShiftOnce(shift.id).map { it.id }
                 ).toSet()
             photoDao.allOnce().filter { it.ownerId in owners }.forEach { photo ->
                 PhotoStore.delete(context, photo.fileName)
@@ -85,11 +84,13 @@ class Repository(
         commit {
             val reviews = reviewDao.forShiftOnce(shift.id)
             val rounds = wardRoundDao.forShiftOnce(shift.id)
-            val owners = (reviews.map { it.id } + rounds.map { it.id }).toSet()
+            val jobs = jobDao.forShiftOnce(shift.id)
+            // Archived job photos go with their shift, and come back on Undo.
+            val owners = (reviews.map { it.id } + rounds.map { it.id } + jobs.map { it.id }).toSet()
             val snapshot =
                 ShiftSnapshot(
                     shift = shift,
-                    jobs = jobDao.forShiftOnce(shift.id),
+                    jobs = jobs,
                     reviews = reviews,
                     rounds = rounds,
                     beds = bedDao.forShiftOnce(shift.id),
@@ -523,4 +524,13 @@ class Repository(
     suspend fun deletePhoto(photo: Photo) = commit { photoDao.delete(photo.id) }
 
     suspend fun restorePhoto(photo: Photo) = commit { photoDao.upsert(photo) }
+
+    /** Deletes the photos, files and all, for good. Used by "Delete archive". */
+    suspend fun deletePhotosForGood(photos: List<Photo>) =
+        commit {
+            photos.forEach {
+                PhotoStore.delete(context, it.fileName)
+                photoDao.delete(it.id)
+            }
+        }
 }

@@ -29,6 +29,8 @@ class NightshiftApp : Application() {
         // cancelled capture leaves an empty one — both get collected here, once,
         // off the main thread.
         appScope.launch {
+            // Older builds wrote photos to the app's external folder; bring them inside.
+            PhotoStore.moveToInternal(this@NightshiftApp)
             val keep = repository.photoDao.allOnce().map { it.fileName }.toSet()
             PhotoStore.sweepOrphans(this@NightshiftApp, keep)
         }

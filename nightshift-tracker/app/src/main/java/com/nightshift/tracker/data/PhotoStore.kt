@@ -30,25 +30,38 @@ object PhotoStore {
     private const val QUALITY = 85
 
     /**
-     * Where new photos are written: the app's own folder on external storage,
-     * which the Files app can browse at Android/data/<package>/files/photos.
-     *
-     * Still app-scoped — not the camera roll, not visible to the gallery or to
-     * other apps, and excluded from cloud backup — but reachable by the person
-     * who took it, which app-private internal storage never was. Falls back to
-     * internal storage on a device with no external volume mounted.
+     * Where new photos are written: app-private internal storage. Only this app
+     * can read it; the gallery, Google Photos, the Files app and other apps
+     * cannot see it, and it is excluded from cloud backup and device transfer.
+     * Photos are kept in an archive after End shift, so they must stay here.
      */
-    fun dir(context: Context): File {
-        val external = context.getExternalFilesDir(null)?.let { File(it, DIR) }
-        val target = external ?: File(context.filesDir, DIR)
-        return target.apply { mkdirs() }
+    fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
+
+    /**
+     * Moves photos written to the older external folder into internal storage,
+     * and leaves a .nomedia file there so no media scanner indexes it in the
+     * meantime. Safe to run every launch: a file is deleted only after its copy
+     * is complete.
+     */
+    fun moveToInternal(context: Context) {
+        val external = context.getExternalFilesDir(null)?.let { File(it, DIR) } ?: return
+        if (!external.exists()) return
+        runCatching { File(external, ".nomedia").createNewFile() }
+        val target = dir(context)
+        external.listFiles()?.filter { it.isFile && it.name != ".nomedia" }?.forEach { src ->
+            runCatching {
+                val dest = File(target, src.name)
+                if (!dest.exists() || dest.length() != src.length()) src.copyTo(dest, overwrite = true)
+                if (dest.length() == src.length()) src.delete()
+            }
+        }
     }
 
     /** Every directory a photo might be in, newest location first. */
     private fun allDirs(context: Context): List<File> =
         buildList {
-            context.getExternalFilesDir(null)?.let { add(File(it, DIR)) }
             add(File(context.filesDir, DIR))
+            context.getExternalFilesDir(null)?.let { add(File(it, DIR)) }
         }
 
     /**
@@ -139,7 +152,7 @@ object PhotoStore {
         runCatching {
             allDirs(context).forEach { folder ->
                 folder.listFiles()?.forEach { file ->
-                    if (file.name !in keep && file.lastModified() < cutoff) file.delete()
+                    if (file.name != ".nomedia" && file.name !in keep && file.lastModified() < cutoff) file.delete()
                 }
             }
         }

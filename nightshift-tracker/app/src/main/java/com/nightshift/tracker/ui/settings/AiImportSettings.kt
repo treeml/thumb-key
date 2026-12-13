@@ -147,10 +147,10 @@ fun AiImportSettings() {
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Keep the photo until End shift", style = MaterialTheme.typography.titleMedium)
+                Text("Keep the photo", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "On: kept with the job and in Photos on the board, then deleted at End shift. " +
-                        "Off: deleted once its text is read. Never in the camera roll.",
+                    "On: kept with the job, then in the Photos archive after End shift, on this phone " +
+                        "only until you delete it. Off: deleted once its text is read. Never in the camera roll.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )

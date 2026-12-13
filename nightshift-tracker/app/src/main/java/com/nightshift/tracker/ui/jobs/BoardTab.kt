@@ -150,6 +150,7 @@ fun BoardTab(
     val undoLabel = vm.undoLabel.collectAsStateValue()
     val tidying = vm.tidying.collectAsStateValue()
     val shiftPhotos = vm.shiftPhotos.collectAsStateValue()
+    val archivedPhotos = vm.archivedPhotos.collectAsStateValue()
     var showPhotos by rememberSaveable { mutableStateOf(false) }
     // One list, most urgent first, with the bed on each row; or the usual list under each bed.
     var byUrgency by rememberSaveable { mutableStateOf(false) }
@@ -222,9 +223,9 @@ fun BoardTab(
                             icon = if (byUrgency) Icons.Filled.Schedule else Icons.Filled.Bed,
                             filled = byUrgency,
                         )
-                        if (shiftPhotos.isNotEmpty()) {
+                        if (shiftPhotos.isNotEmpty() || archivedPhotos.isNotEmpty()) {
                             NsAction(
-                                label = "Photos ${shiftPhotos.size}",
+                                label = if (shiftPhotos.isNotEmpty()) "Photos ${shiftPhotos.size}" else "Photos",
                                 onClick = { showPhotos = true },
                                 icon = Icons.Filled.PhotoLibrary,
                             )
