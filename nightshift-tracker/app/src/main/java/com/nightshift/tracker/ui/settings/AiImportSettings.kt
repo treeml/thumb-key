@@ -60,6 +60,7 @@ fun AiImportSettings() {
     var hasKey by remember { mutableStateOf(ImportPrefs.hasKey(context)) }
     var model by remember { mutableStateOf(ImportPrefs.model(context)) }
     var keep by remember { mutableStateOf(ImportPrefs.keepPhoto(context)) }
+    var autoSave by remember { mutableStateOf(ImportPrefs.autoSave(context)) }
     val digits = remember { ImportPrefs.mrnDigits(context) }
     var minText by remember { mutableStateOf(digits.first.toString()) }
     var maxText by remember { mutableStateOf(digits.last.toString()) }
@@ -158,6 +159,22 @@ fun AiImportSettings() {
             Switch(checked = keep, onCheckedChange = {
                 keep = it
                 ImportPrefs.setKeepPhoto(context, it)
+            })
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Skip the check when sure", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "On: when initials, MRN, ward and bed are all read and Gemma has finished, the job " +
+                        "is saved straight away, with Undo. Anything missing still stops on the check screen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+            }
+            Switch(checked = autoSave, onCheckedChange = {
+                autoSave = it
+                ImportPrefs.setAutoSave(context, it)
             })
         }
     }

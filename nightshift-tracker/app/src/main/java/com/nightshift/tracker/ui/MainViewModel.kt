@@ -35,6 +35,7 @@ import com.nightshift.tracker.ai.importUserMessage
 import com.nightshift.tracker.ai.inventedPlaceholders
 import com.nightshift.tracker.ai.leakCheck
 import com.nightshift.tracker.ai.parseIdentity
+import com.nightshift.tracker.ai.importConfident
 import com.nightshift.tracker.ai.reidentified
 import com.nightshift.tracker.ai.reidentify
 import com.nightshift.tracker.ai.scrubForImport
@@ -1175,6 +1176,13 @@ class MainViewModel(
                         )
                     }
                 }
+            // Confident: save and send without the check screen. Undo takes it back.
+            val done = importDraft.value?.takeIf { it.serial == serial } ?: return@launch
+            if (ImportPrefs.autoSave(app) && ImportPrefs.hasKey(app) && done.canSend &&
+                importConfident(done.identity, done.gemma is GemmaState.Done, done.leaks, done.text)
+            ) {
+                sendImport(auto = true)
+            }
         }
 
     /** Send without waiting for Gemma, after it failed or when the user chooses to skip it. */
@@ -1237,7 +1245,7 @@ class MainViewModel(
         draft.photoName?.let { runCatching { PhotoStore.file(getApplication(), it).delete() } }
     }
 
-    fun sendImport() =
+    fun sendImport(auto: Boolean = false) =
         viewModelScope.launch {
             val draft = importDraft.value ?: return@launch
             // Fail closed: the button is disabled too, but check again here.
@@ -1275,6 +1283,14 @@ class MainViewModel(
                 draft.photoName?.let { runCatching { PhotoStore.file(app, it).delete() } }
             }
             bumpGeneration()
+            if (auto) {
+                rememberForUndo("Import", emptyList(), created = listOf(job.id))
+                val who = listOf(id.initials, importBedLabel(id.bed, id.ward, id.room, id.building)).filter { it.isNotBlank() }.joinToString(" ")
+                viewModelScope.launch {
+                    val res = snackbarHostState.showSnackbar("Imported $who", actionLabel = "UNDO", duration = SnackbarDuration.Long)
+                    if (res == SnackbarResult.ActionPerformed) undoLast()
+                }
+            }
             runImport(job.id)
         }
 
@@ -1282,7 +1298,8 @@ class MainViewModel(
 
     // ---- Undo: step back through recent changes to jobs ----
 
-    private data class UndoStep(val label: String, val jobs: List<Job>)
+    /** [jobs] are put back as they were; [created] are jobs the step added, which Undo removes. */
+    private data class UndoStep(val label: String, val jobs: List<Job>, val created: List<String> = emptyList())
 
     private val undoSteps = ArrayDeque<UndoStep>()
 
@@ -1293,9 +1310,10 @@ class MainViewModel(
     private fun rememberForUndo(
         label: String,
         before: List<Job>,
+        created: List<String> = emptyList(),
     ) {
-        if (before.isEmpty()) return
-        undoSteps.addLast(UndoStep(label, before))
+        if (before.isEmpty() && created.isEmpty()) return
+        undoSteps.addLast(UndoStep(label, before, created))
         while (undoSteps.size > 20) undoSteps.removeFirst()
         undoLabel.value = label
     }
@@ -1306,6 +1324,11 @@ class MainViewModel(
             val step = undoSteps.removeLastOrNull() ?: return@launch
             undoLabel.value = undoSteps.lastOrNull()?.label
             repo.restoreJobs(step.jobs)
+            step.created.forEach { id ->
+                val job = repo.jobDao.byId(id) ?: return@forEach
+                repo.deletePhotosForGood(repo.photoDao.forOwnerOnce(id))
+                repo.deleteJob(job)
+            }
             bumpGeneration()
             snackbarHostState.showSnackbar("Undone: ${step.label.lowercase()}", duration = SnackbarDuration.Short)
         }
@@ -1492,7 +1515,8 @@ class MainViewModel(
                         aiJson = sorted.toJson(),
                         aiPending = false,
                     )
-                rememberForUndo("Claude sorted a job", listOf(current))
+                // An auto-saved import is undone in one step, so Claude's reply doesn't add another.
+                if (undoSteps.lastOrNull()?.created?.contains(jobId) != true) rememberForUndo("Claude sorted a job", listOf(current))
                 repo.updateJob(updated)
                 if (Nudges.isChase(sorted.job_type, text)) Nudges.scheduleChase(app, updated.id)
                 // A time on the page becomes the job's alarm, as a typed "0400" does.

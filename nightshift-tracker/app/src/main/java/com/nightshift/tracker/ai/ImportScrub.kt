@@ -23,6 +23,25 @@ data class LocalIdentity(
 )
 
 /**
+ * True when an import can be saved and sent without the check screen: the
+ * patient's initials, MRN, ward and bed were all read, the on-phone Gemma pass
+ * finished, nothing identifying is left in the text, and there is a job in it.
+ * Anything less stops on the check screen as before.
+ */
+fun importConfident(
+    identity: LocalIdentity,
+    gemmaDone: Boolean,
+    leaks: List<String>,
+    text: String,
+): Boolean {
+    if (!gemmaDone || leaks.isNotEmpty()) return false
+    if (identity.initials.count { it.isLetter() } < 2) return false
+    if (identity.mrn.isBlank() || identity.ward.isBlank() || identity.bed.isBlank()) return false
+    val words = text.replace(Regex("""\[[A-Z_0-9]+\]"""), " ").split(Regex("""\s+""")).count { w -> w.any { it.isLetter() } }
+    return words >= 2
+}
+
+/**
  * The text that may leave the phone, and what was taken out of it.
  *
  * [placeholders] maps each placeholder back to what it replaced. It is held in

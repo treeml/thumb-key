@@ -32,6 +32,7 @@ object ImportPrefs {
     private const val KEY_LEVEL = "level"
     private const val KEY_SHIFT_TYPE = "shift_type"
     private const val KEY_NUDGES = "nudges_on"
+    private const val KEY_AUTO_SAVE = "auto_save_confident"
     private const val ALIAS = "nightshift_api_key"
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -78,6 +79,11 @@ object ImportPrefs {
     fun nudgesOn(context: Context): Boolean = prefs(context).getBoolean(KEY_NUDGES, true)
 
     fun setNudgesOn(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_NUDGES, on).apply()
+
+    /** Skip the check screen when the import is confident. On by default. */
+    fun autoSave(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_SAVE, true)
+
+    fun setAutoSave(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_AUTO_SAVE, on).apply()
 
     fun hasKey(context: Context): Boolean = prefs(context).contains(KEY_CIPHER)
 
