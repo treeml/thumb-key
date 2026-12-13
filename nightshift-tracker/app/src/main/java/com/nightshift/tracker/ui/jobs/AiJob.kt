@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -49,6 +50,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nightshift.tracker.ai.ImportResult
 import com.nightshift.tracker.ai.PLACEHOLDER
+import com.nightshift.tracker.ai.TapField
 import com.nightshift.tracker.data.Job
 import com.nightshift.tracker.data.PhotoStore
 import com.nightshift.tracker.ui.capture.TextScan
@@ -85,6 +87,8 @@ private fun whenLabel(w: String?): String =
 fun ImportReviewDialog(vm: MainViewModel) {
     val draft = vm.importDraft.collectAsStateValue() ?: return
     var reveal by remember(draft.scrubbed) { mutableStateOf<String?>(null) }
+    // The word you tapped, waiting for you to say what it is.
+    var tapped by remember(draft.scrubbed) { mutableStateOf<Pair<Int, String>?>(null) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val leaks = draft.leaks
     val id = draft.identity
@@ -100,8 +104,8 @@ fun ImportReviewDialog(vm: MainViewModel) {
             ) {
                 Text("Check before sending", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "${draft.removed} items removed. Tap a word to blank it. Tap a coloured " +
-                        "placeholder to see what it hides (shown on this phone only).",
+                    "${draft.removed} items removed. Tap any word to set it as the bed, room, ward, MRN " +
+                        "or name, or to blank it. Coloured words are already hidden; tap one to see it here.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )
@@ -110,11 +114,13 @@ fun ImportReviewDialog(vm: MainViewModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     LocalField("Initials", id.initials, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(initials = it.uppercase())) }
                     LocalField("MRN", id.mrn, Modifier.weight(1.6f), numeric = true) { vm.editImportIdentity(id.copy(mrn = it.filter(Char::isDigit))) }
+                    LocalField("Age", id.age, Modifier.weight(1f), numeric = true) { vm.editImportIdentity(id.copy(age = it.filter(Char::isDigit))) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    LocalField("Bldg", id.building, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(building = it.uppercase())) }
                     LocalField("Ward", id.ward, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(ward = it.uppercase())) }
+                    LocalField("Room", id.room, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(room = it.uppercase())) }
                     LocalField("Bed", id.bed, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(bed = it.uppercase())) }
-                    LocalField("Age", id.age, Modifier.weight(1f), numeric = true) { vm.editImportIdentity(id.copy(age = it.filter(Char::isDigit))) }
                 }
 
                 SectionLabel("WILL BE SENT TO CLAUDE", tone = Accent)
@@ -150,10 +156,12 @@ fun ImportReviewDialog(vm: MainViewModel) {
                                     val offset = l.getOffsetForPosition(pos)
                                     val hit = PLACEHOLDER.findAll(draft.text).firstOrNull { offset in it.range }
                                     if (hit != null) {
-                                        reveal = "${hit.value} = " + (draft.scrubbed.placeholders[hit.value] ?: "blanked by you")
+                                        val hidden = draft.scrubbed.placeholders[hit.value]
+                                        reveal = "${hit.value} = " + (hidden ?: "blanked by you")
+                                        tapped = hidden?.let { offset to it }
                                     } else {
                                         reveal = null
-                                        vm.blankImportWord(offset)
+                                        tapped = com.nightshift.tracker.ai.wordRangeAt(draft.text, offset)?.let { offset to draft.text.substring(it) }
                                     }
                                 }
                             },
@@ -161,6 +169,27 @@ fun ImportReviewDialog(vm: MainViewModel) {
                 }
                 reveal?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = SoonYellow)
+                }
+                tapped?.let { (offset, word) ->
+                    Text("Set \u201C${word.take(24)}\u201D as", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                    ) {
+                        TapField.entries.forEach { f ->
+                            NsChip(
+                                f.label,
+                                tone = if (f == TapField.Blank) UrgentRed else Accent,
+                                strong = true,
+                                modifier =
+                                    Modifier.clickable {
+                                        vm.assignImportWord(offset, f)
+                                        tapped = null
+                                        reveal = null
+                                    },
+                            )
+                        }
+                    }
                 }
                 GemmaLine(draft.gemma, onSkip = { vm.skipGemma() })
                 if (leaks.isNotEmpty()) {

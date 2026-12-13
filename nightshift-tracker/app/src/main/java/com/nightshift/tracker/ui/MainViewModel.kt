@@ -24,6 +24,9 @@ import com.nightshift.tracker.ai.LocalIdentity
 import com.nightshift.tracker.ai.PLACEHOLDER
 import com.nightshift.tracker.ai.Scrubbed
 import com.nightshift.tracker.ai.blankWordAt
+import com.nightshift.tracker.ai.TapField
+import com.nightshift.tracker.ai.tapValue
+import com.nightshift.tracker.ai.wordRangeAt
 import com.nightshift.tracker.ai.importUserMessage
 import com.nightshift.tracker.ai.inventedPlaceholders
 import com.nightshift.tracker.ai.leakCheck
@@ -1146,6 +1149,42 @@ class MainViewModel(
         }
     }
 
+    /**
+     * Sets a field from a word you tapped on the review screen, and takes that word out
+     * of what will be sent. A tapped placeholder sets the field from what it hides.
+     */
+    fun assignImportWord(
+        offset: Int,
+        field: TapField,
+    ) {
+        val d = importDraft.value ?: return
+        if (d.gemma is GemmaState.Running) return
+        val hit = PLACEHOLDER.findAll(d.text).firstOrNull { offset in it.range }
+        val range = hit?.range ?: wordRangeAt(d.text, offset) ?: return
+        val raw = if (hit != null) d.scrubbed.placeholders[hit.value] ?: return else d.text.substring(range)
+        val value = tapValue(raw, field) ?: return
+        val id = d.identity
+        var text = if (hit != null) d.text else d.text.replaceRange(range, if (field == TapField.Name) "[PT]" else if (field == TapField.Mrn) "[MRN]" else if (field == TapField.Blank) "[X]" else "[LOC]")
+        val next =
+            when (field) {
+                TapField.Bed -> id.copy(bed = value)
+                TapField.Room -> id.copy(room = value)
+                TapField.Ward -> id.copy(ward = value)
+                TapField.Building -> id.copy(building = value)
+                TapField.Mrn -> {
+                    text = text.replace(Regex("""(?<!\d)${Regex.escape(value)}(?!\d)"""), "[MRN]")
+                    id.copy(mrn = value)
+                }
+                TapField.Name -> {
+                    text = text.replace(Regex("""\b${Regex.escape(value)}\b""", RegexOption.IGNORE_CASE), "[PT]")
+                    val initials = if (id.initials.length < 2) (id.initials + value.first()).uppercase() else id.initials
+                    id.copy(nameParts = (id.nameParts + value).distinctBy { it.lowercase() }, initials = initials)
+                }
+                TapField.Blank -> id
+            }
+        importDraft.value = d.copy(identity = next, text = text)
+    }
+
     fun editImportIdentity(identity: LocalIdentity) {
         importDraft.value = importDraft.value?.copy(identity = identity)
     }
@@ -1170,10 +1209,10 @@ class MainViewModel(
             // so a bed you typed earlier is the same bed; the patient and MRN go in
             // as they are, not through the typing parser, which drops initials like
             // "AF" or "PE" and MRNs it thinks are too long.
-            val label = importBedLabel(id.bed, id.ward)
+            val label = importBedLabel(id.bed, id.ward, id.room, id.building)
             val target = if (label.isNotBlank()) repo.ensureBed(shift.id, label, id.initials, id.mrn) else null
             if (target != null) openBedId.value = target.id
-            val local = LocalFields(id.initials, id.mrn, id.ward, id.bed, id.age)
+            val local = LocalFields(id.initials, id.mrn, id.ward, id.bed, id.age, id.room, id.building)
 
             val job = repo.addJob(shift.id)
             repo.updateJob(
@@ -1227,7 +1266,9 @@ class MainViewModel(
         val where =
             if (bed == null) {
                 listOfNotNull(
+                    local.building?.takeIf { it.isNotBlank() },
                     local.ward?.takeIf { it.isNotBlank() }?.let { "Wd $it" },
+                    local.room?.takeIf { it.isNotBlank() }?.let { "Rm $it" },
                     local.bed?.takeIf { it.isNotBlank() }?.let { "Bed $it" },
                 )
             } else {

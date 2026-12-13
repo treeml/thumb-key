@@ -283,7 +283,7 @@ private fun GemmaSettings() {
                                         is GemmaScrubber.Outcome.Ok -> {
                                             val p = r.reply.patient
                                             "Read in %.1f s. ".format(r.millis / 1000.0) +
-                                                (p?.let { "Patient: ${it.given} ${it.family}, MRN ${it.mrn}, ward ${it.ward}, bed ${it.bed}, age ${it.age}. " } ?: "") +
+                                                (p?.let { "Patient: ${it.given} ${it.family}, MRN ${it.mrn}, building ${it.building}, ward ${it.ward}, room ${it.room}, bed ${it.bed}, age ${it.age}. " } ?: "") +
                                                 "Would blank: " +
                                                 r.reply.found.joinToString { "${it.text} (${it.kind})" }.ifBlank { "nothing" }
                                         }

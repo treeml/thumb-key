@@ -48,8 +48,13 @@ fun gemmaPrompt(text: String): String =
     Do two things.
 
     1. Read who the page is about (the one main patient): given name, family name, MRN (the hospital
-       record number, also called URN or UR), ward, bed, age in years and date of birth. Copy each exactly
-       as written. Leave a field empty ("") if it is not on the page. Do not guess.
+       record number, also called URN or UR, usually 6 to 10 digits next to the label MRN), building,
+       ward, room, bed, age in years and date of birth. Copy each exactly as written. Leave a field
+       empty ("") if it is not on the page. Do not guess.
+       How this hospital writes a location: "B05" or "TCHB05" before the ward is building 5 (put "B05" in
+       building); the ward is a code like "7A", "12B" or "ICU"; "R03" or "Rm 3" is the room; "B6",
+       "B06" or "Bed 6" after the ward is the bed. So "TCHB05 7A B6" is building B05, ward 7A, bed 6,
+       and "12B-R03-B02" is ward 12B, room 03, bed 02. Copy only the code: "7A", not "Ward 7A".
 
     2. List every piece of text that could identify a real person:
     - names of anyone (patient, relatives, carers, staff, GP), including first names alone and nicknames
@@ -61,7 +66,7 @@ fun gemmaPrompt(text: String): String =
     ages, sex, ward or bed numbers, hospital department names, or ordinary words.
 
     Reply with only one JSON object and nothing else, like
-    {"patient":{"given":"John","family":"Smith","mrn":"1234567","ward":"9B","bed":"12","age":"81","dob":"02/03/1945"},
+    {"patient":{"given":"John","family":"Smith","mrn":"1234567","building":"","ward":"9B","room":"","bed":"12","age":"81","dob":"02/03/1945"},
      "identifiers":[{"t":"Sue Brown","k":"name"},{"t":"Kambah","k":"addr"}]}
     k is one of: name, id, phone, addr, date, other.
 
@@ -108,6 +113,8 @@ data class PatientGuess(
     val bed: String = "",
     val age: String = "",
     val dob: String = "",
+    val room: String = "",
+    val building: String = "",
 )
 
 data class GemmaReply(
@@ -138,6 +145,8 @@ fun parseGemmaReply(reply: String): GemmaReply? {
                         bed = str(it, "bed"),
                         age = str(it, "age"),
                         dob = str(it, "dob"),
+                        room = str(it, "room"),
+                        building = str(it, "building"),
                     )
                 }
             val ids = obj.get("identifiers")?.takeIf { it.isJsonArray }?.toString()?.let(::parseFound).orEmpty()
@@ -185,10 +194,32 @@ fun mergeIdentity(
         filled += "MRN"
     }
     fun shortCode(v: String) = v.trim().uppercase().takeIf { Regex("""[0-9A-Z]{1,6}""").matches(it) && onPage(v.trim()) }
+    fun strip(v: String, vararg words: String) =
+        words.fold(v.trim()) { acc, w -> if (acc.startsWith(w, ignoreCase = true)) acc.drop(w.length).trim(' ', ':', '.') else acc }
+    // Gemma copies "06" or "R03" as written; the board shows them as "6" and "3".
+    fun bedCode(v: String) = shortCode(v)?.let(::dropZeros)
     var ward = identity.ward
-    if (ward.isBlank()) shortCode(guess.ward.removePrefix("Ward").removePrefix("ward").trim())?.let { ward = it; filled += "ward" }
+    if (ward.isBlank()) shortCode(strip(guess.ward, "Ward", "Wd"))?.let { ward = dropZeros(it); filled += "ward" }
+    var room = identity.room
+    if (room.isBlank()) {
+        val r = strip(guess.room, "Room", "Rm")
+        (bedCode(r) ?: r.takeIf { Regex("""[Rr]\d{1,3}""").matches(it) }?.let { if (onPage(it)) dropZeros(it.drop(1)) else null })
+            ?.let { room = it; filled += "room" }
+    }
     var bed = identity.bed
-    if (bed.isBlank()) shortCode(guess.bed.removePrefix("Bed").removePrefix("bed").trim())?.let { bed = it; filled += "bed" }
+    if (bed.isBlank()) {
+        val b = strip(guess.bed, "Bed")
+        (bedCode(b) ?: b.takeIf { Regex("""[Bb]\d{1,3}[A-Za-z]?""").matches(it) }?.let { if (onPage(it)) dropZeros(it.drop(1)) else null })
+            ?.let { bed = it; filled += "bed" }
+    }
+    var building = identity.building
+    if (building.isBlank() && guess.building.isNotBlank()) {
+        val g = guess.building.trim()
+        if (Regex("""(?i)(?:TCH\s?)?B0\d""").matches(g) && page.contains(g.takeLast(3), ignoreCase = true)) {
+            building = buildingCode(g)
+            filled += "building"
+        }
+    }
     var age = identity.age
     if (age.isBlank()) {
         // Ages sit next to letters ("82M", "82yo"), so only digits count as the edge here.
@@ -199,7 +230,7 @@ fun mergeIdentity(
     var dob = identity.dob
     if (dob.isBlank() && guess.dob.isNotBlank() && page.contains(guess.dob.trim())) dob = guess.dob.trim()
 
-    return Merged(identity.copy(initials = initials, mrn = mrn, ward = ward, bed = bed, age = age, dob = dob, nameParts = nameParts), filled)
+    return Merged(identity.copy(initials = initials, mrn = mrn, ward = ward, room = room, bed = bed, building = building, age = age, dob = dob, nameParts = nameParts), filled)
 }
 
 private fun placeholderKind(kind: String): String =
@@ -295,7 +326,7 @@ fun gemmaLeaks(
 
 /** A made-up page for the Settings test button. Nothing here is a real person. */
 const val GEMMA_TEST_TEXT =
-    "SMITH, John  MRN 7654321  Ward 9B Bed 12  82F. Daughter rang, Sue Brown, worried about confusion. Lives alone in Kambah, " +
+    "SMITH, John  MRN 7654321  TCHB05 7A R03 B06  82F. Daughter rang, Sue Brown, worried about confusion. Lives alone in Kambah, " +
         "was a teacher at Erindale College. GP Dr Okafor. Na 128, K 3.4, Hb 102. Plan: repeat UEC mane."
 
 /** The draft after Gemma's reply is folded in. */

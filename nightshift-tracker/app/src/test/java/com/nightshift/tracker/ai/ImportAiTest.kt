@@ -13,7 +13,7 @@ class ImportAiTest {
         """
         {"job_type":"deterioration","summary":"[PT] SOB, sats 88% RA","priority":"urgent",
          "due_by":"","escalate_now":true,
-         "checks":["Review [PT] now","ABG and CXR","Check O2 prescription"],"confidence":"high"}
+         "checks":["Review [PT] now","ABG and CXR","Check O2 prescription"],"consult":"","confidence":"high"}
         """.trimIndent()
 
     /** What older builds stored: must still open. */
@@ -78,7 +78,7 @@ class ImportAiTest {
         assertEquals("default", req.get("fallbacks").asString)
         assertFalse(req.has("thinking"))
         assertFalse(req.has("tool_choice"))
-        assertEquals("Time 02:40. Covering: Surg Pod 2.\n\n[PT] SOB",
+        assertEquals("Time 02:40. Clinician: intern (PGY1) on night shift. Covering: Surg Pod 2.\n\n[PT] SOB",
             req.getAsJsonArray("messages")[0].asJsonObject.get("content").asString)
     }
 
@@ -92,7 +92,7 @@ class ImportAiTest {
     fun theReplyIsShort() {
         val schema = JsonParser.parseString(IMPORT_SCHEMA).asJsonObject
         val fields = schema.getAsJsonObject("properties").keySet()
-        assertEquals(setOf("job_type", "summary", "priority", "due_by", "escalate_now", "checks", "confidence"), fields)
+        assertEquals(setOf("job_type", "summary", "priority", "due_by", "escalate_now", "checks", "consult", "confidence"), fields)
         assertTrue(IMPORT_SYSTEM_PROMPT.contains("max 8 words"))
     }
 
@@ -132,5 +132,26 @@ class ImportAiTest {
         assertEquals("", importBedLabel("", "9B"))
         assertEquals("Bed 12 · Wd 9B", com.nightshift.tracker.ui.capture.bedLabel("12W9B"))
         assertEquals("12W9B", com.nightshift.tracker.ui.capture.parseCapture("b12w9b JS 1234567 x").bed)
+    }
+
+    @Test
+    fun tidyRequestAndReply() {
+        val msg = tidyUserMessage("03:10", "Med 2", listOf("J1" to "chase K [PT]\nre-dose", "J2" to "rewrite chart"), "reg", "weekend")
+        assertEquals("Time 03:10. Clinician: registrar on weekend ward rounds. Covering: Med 2.\n\nJ1: chase K [PT] re-dose\nJ2: rewrite chart", msg)
+        val req = buildTidyRequest("claude-opus-4-1", msg)
+        assertTrue(req.get("system").asString.startsWith("You tidy"))
+        val schema = req.getAsJsonObject("output_config").getAsJsonObject("format").getAsJsonObject("schema")
+        assertTrue(schema.getAsJsonObject("properties").has("jobs"))
+        val body =
+            """{"stop_reason":"end_turn","content":[{"type":"text","text":""" +
+                com.google.gson.Gson().toJson(
+                    """{"jobs":[{"id":"J1","summary":"Chase K+ result","priority":"soon","due_by":"04:00","consult":""},""" +
+                        """{"id":"J2","summary":"Rewrite drug chart","priority":"routine","due_by":"","consult":""}]}""",
+                ) + "}]}"
+        val items = parseTidyResponse(body).getOrThrow()
+        assertEquals(listOf("J1", "J2"), items.map { it.id })
+        assertEquals("Chase K+ result", items[0].summary)
+        assertTrue(items[0].priorityLevel < items[1].priorityLevel)
+        assertTrue(parseTidyResponse("""{"stop_reason":"max_tokens","content":[]}""").isFailure)
     }
 }

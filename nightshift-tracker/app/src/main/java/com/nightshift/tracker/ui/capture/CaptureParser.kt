@@ -356,8 +356,17 @@ fun ParsedCapture.chips(): List<String> =
 fun bedLabel(label: String): String {
     if (label.isNotBlank() && label.all { it.isDigit() }) return "Bed $label"
     // "12W9B" is bed 12 on ward 9B: say so, rather than leave a code to decode at 3am.
-    BED_ON_WARD.matchEntire(label.trim())?.let { return "Bed ${it.groupValues[1]} · Wd ${it.groupValues[2]}" }
+    BED_ON_WARD.matchEntire(label.trim())?.let { m ->
+        val g = m.groupValues
+        return listOfNotNull(
+            "Bed ${g[1]}",
+            g[3].takeIf { it.isNotBlank() }?.let { "Rm $it" },
+            "Wd ${g[2]}",
+            g[4].takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+    }
     return label
 }
 
-private val BED_ON_WARD = Regex("""(\d{1,3}[A-Za-z]?)[Ww](\d{1,3}[A-Za-z]?)""")
+/** "12W9B", or with a room and building from an import: "6W7A R3 B05". */
+private val BED_ON_WARD = Regex("""(\d{1,3}[A-Za-z]?)[Ww](\d{1,3}[A-Za-z]?)(?:\s+[Rr](\d{1,3}[A-Za-z]?))?(?:\s+([Bb]\d{2}))?""")

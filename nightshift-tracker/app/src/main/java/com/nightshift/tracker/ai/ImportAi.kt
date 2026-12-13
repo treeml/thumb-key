@@ -16,17 +16,19 @@ const val IMPORT_SYSTEM_PROMPT = """You help a first-year medical intern on nigh
 You receive text from a photo of a handover sheet, pager message, EMR screen or referral. Identifiers have been replaced on the intern's phone with placeholders such as [PT], [MRN], [NAME_1], [DATE_1]. Use placeholders as-is if you need them. Never guess what they stand for and never invent names, numbers or dates.
 Return the job as JSON matching the schema. Be brief: the intern reads this on a phone in a corridor at 3am.
 Rules:
-- summary: the task itself, max 8 words, telegraphic, AU abbreviations (Hx, Ix, Mx, IDC, TWOC, NBM, K+). No patient details, no explanation.
+- summary: what is being asked, as a verb-first headline, max 8 words, AU abbreviations (Hx, Ix, Mx, IDC, TWOC, NBM, K+). For example "Chase K+ result", "Review: chest pain", "Rewrite drug chart". No patient details, no explanation.
 - priority: urgent = needs eyes now (deteriorating obs, MET criteria, chest pain, new neuro, active bleeding, hypoglycaemia); soon = within the hour; routine = can wait to the next round or handover.
 - due_by: the clock time the text says the job is due, as HH:MM in 24 hours (for example "04:00"). Empty string if the text gives no time. Never guess one.
 - checks: 2 to 5 things to check or not miss for this job, most important first. Max 8 words each, no reasons, no doses unless the text gives them. Include a red flag only if the text supports it.
 - escalate_now: true if the text alone meets criteria to call the registrar or MET before seeing the patient.
+- consult: if the job needs someone beyond the clinician's level stated in the first line (for an intern: a registrar, another team, ICU/outreach, or a specialty), say who and why in max 8 words, e.g. "Surgical reg: ?ischaemic bowel". Empty string if they can manage it.
+- Tailor checks and priority to the clinician's level and shift in the first line: on nights, fewer people are around and routine day-team work can wait; on weekend rounds, focus on what can't wait until Monday.
 If the text isn't a clinical job, set job_type to "other" and say why in summary."""
 
 const val IMPORT_SCHEMA = """{
   "type": "object",
   "additionalProperties": false,
-  "required": ["job_type", "summary", "priority", "due_by", "escalate_now", "checks", "confidence"],
+  "required": ["job_type", "summary", "priority", "due_by", "escalate_now", "checks", "consult", "confidence"],
   "properties": {
     "job_type": {"type": "string", "enum": ["clinical_review", "deterioration", "pain", "fall", "chest_pain", "fever", "low_bsl", "low_urine_output", "fluids", "med_chart", "cannula", "bloods", "ecg", "results_review", "family_contact", "admission", "paperwork", "other"]},
     "summary": {"type": "string"},
@@ -34,6 +36,7 @@ const val IMPORT_SCHEMA = """{
     "due_by": {"type": "string"},
     "escalate_now": {"type": "boolean"},
     "checks": {"type": "array", "items": {"type": "string"}},
+    "consult": {"type": "string"},
     "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
   }
 }"""
@@ -69,6 +72,8 @@ data class LocalFields(
     val ward: String? = null,
     val bed: String? = null,
     val age: String? = null,
+    val room: String? = null,
+    val building: String? = null,
 )
 
 /**
@@ -93,6 +98,10 @@ data class ImportResult(
     val due_by: String? = null,
     /** The short "check, don't miss" list. Older imports have [workup] instead. */
     val checks: List<String>? = null,
+    /** Who to call when the job is beyond the user's level, else blank. */
+    val consult: String? = null,
+    /** A typed job's own words, kept when an AI tidy rewrites its line. */
+    val original: String? = null,
     val done: List<Int>? = null,
     val model: String? = null,
     /** Set on the phone, not by the model. Never part of a request. */
@@ -131,13 +140,37 @@ private val JOB_TYPES =
         "paperwork", "other",
     )
 
-/** The first line the app adds, e.g. "Time 02:40. Covering: Surg Pod 2." No ward or bed. */
+val LEVELS = listOf("intern", "reg", "at", "consultant")
+val SHIFT_TYPES = listOf("nights", "days", "weekend")
+
+fun levelName(level: String?): String =
+    when (level) {
+        "reg" -> "registrar"
+        "at" -> "advanced trainee"
+        "consultant" -> "consultant"
+        else -> "intern (PGY1)"
+    }
+
+fun shiftName(type: String?): String =
+    when (type) {
+        "days" -> "day shift"
+        "weekend" -> "weekend ward rounds"
+        else -> "night shift"
+    }
+
+/**
+ * The first line the app adds, e.g. "Time 02:40. Clinician: intern (PGY1) on
+ * night shift. Covering: Surg Pod 2." No ward, bed or anything about the patient.
+ */
 fun importUserMessage(
     time: String,
     covering: String,
     scrubbed: String,
+    level: String? = null,
+    shift: String? = null,
 ): String {
-    val context = if (covering.isBlank()) "Time $time." else "Time $time. Covering: $covering."
+    val who = "Clinician: ${levelName(level)} on ${shiftName(shift)}."
+    val context = if (covering.isBlank()) "Time $time. $who" else "Time $time. $who Covering: $covering."
     return "$context\n\n$scrubbed"
 }
 
@@ -210,12 +243,13 @@ fun validateImport(r: ImportResult): String? =
         r.escalate_now == null -> "No escalate flag."
         r.checks == null -> "No checks."
         r.checks.any { it.isBlank() } -> "A check is blank."
+        r.consult == null -> "No consult field."
         r.due_by == null || !(r.due_by.isBlank() || DUE_BY.matches(r.due_by.trim())) -> "Bad due time."
         r.confidence !in setOf("high", "medium", "low") -> "Unknown confidence."
         else -> null
     }
 
-private val DUE_BY = Regex("""([01]\d|2[0-3]):[0-5]\d""")
+internal val DUE_BY = Regex("""([01]\d|2[0-3]):[0-5]\d""")
 
 /** The due time as a deadline: the next time the clock reads it, or null. */
 fun ImportResult.dueAt(now: Long): Long? {
@@ -259,6 +293,7 @@ fun ImportResult.reidentified(
         questions_to_ask = l(questions_to_ask),
         missing_info = l(missing_info),
         checks = l(checks),
+        consult = s(consult),
     )
 }
 
@@ -271,3 +306,92 @@ fun inventedPlaceholders(
     val all = Gson().toJson(result)
     return PLACEHOLDER.findAll(all).map { it.value }.filter { it !in allowed }.toSet()
 }
+
+// ---- AI tidy: the whole board in one call ----
+
+const val TIDY_SYSTEM_PROMPT = """You tidy a doctor's job list on a hospital shift in Australia (Canberra).
+You get the open jobs, one per line, each starting with an id like J3. Identifiers have been replaced on the phone with placeholders such as [PT], [MRN], [NAME_1]. Use them as-is; never guess what they stand for and never invent names, numbers or dates.
+For every job return:
+- id: the same id.
+- summary: what is being asked, as a verb-first headline, max 8 words, AU abbreviations. Keep the meaning; drop filler. Never add facts.
+- priority: urgent = needs eyes now (deteriorating obs, MET criteria, chest pain, new neuro, active bleeding, hypoglycaemia); soon = within the hour; routine = can wait to the next round or handover.
+- due_by: the clock time the job says it is due, HH:MM in 24 hours, or an empty string. Never guess one.
+- consult: who to call if it is beyond the clinician's level in the first line, max 8 words, else an empty string.
+Return every job exactly once. Tailor priority to the clinician's level and shift in the first line."""
+
+const val TIDY_SCHEMA = """{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["jobs"],
+  "properties": {
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "summary", "priority", "due_by", "consult"],
+        "properties": {
+          "id": {"type": "string"},
+          "summary": {"type": "string"},
+          "priority": {"type": "string", "enum": ["urgent", "soon", "routine"]},
+          "due_by": {"type": "string"},
+          "consult": {"type": "string"}
+        }
+      }
+    }
+  }
+}"""
+
+data class TidyItem(
+    val id: String? = null,
+    val summary: String? = null,
+    val priority: String? = null,
+    val due_by: String? = null,
+    val consult: String? = null,
+) {
+    val priorityLevel: Int get() = ImportResult(priority = priority).priorityLevel
+}
+
+private data class TidyReply(val jobs: List<TidyItem>? = null)
+
+fun buildTidyRequest(
+    model: String,
+    userMessage: String,
+): JsonObject =
+    buildImportRequest(model, userMessage).apply {
+        addProperty("system", TIDY_SYSTEM_PROMPT)
+        addProperty("max_tokens", 6000)
+        getAsJsonObject("output_config").getAsJsonObject("format").add("schema", JsonParser.parseString(TIDY_SCHEMA))
+    }
+
+/** The tidy's reply, checked like an import: anything malformed is an error and nothing changes. */
+fun parseTidyResponse(body: String): Result<List<TidyItem>> =
+    runCatching {
+        val json = JsonParser.parseString(body).asJsonObject
+        when (json.get("stop_reason")?.takeIf { !it.isJsonNull }?.asString) {
+            "refusal" -> error("The model declined this one.")
+            "max_tokens" -> error("The reply was cut off.")
+        }
+        val text =
+            json.getAsJsonArray("content")
+                .mapNotNull { block ->
+                    block.asJsonObject.takeIf { it.get("type")?.asString == "text" }?.get("text")?.asString
+                }.joinToString("")
+                .trim()
+        val jobs = runCatching { Gson().fromJson(text, TidyReply::class.java)?.jobs }.getOrNull() ?: error("The reply wasn't valid JSON.")
+        jobs.forEach {
+            if (it.id.isNullOrBlank() || it.summary.isNullOrBlank()) error("A job came back blank.")
+            if (it.priority !in setOf("urgent", "soon", "routine")) error("Unknown priority.")
+            if (!(it.due_by.isNullOrBlank() || DUE_BY.matches(it.due_by.trim()))) error("Bad due time.")
+        }
+        jobs
+    }
+
+/** "J1: …" lines plus the clinician line, for the tidy request. */
+fun tidyUserMessage(
+    time: String,
+    covering: String,
+    lines: List<Pair<String, String>>,
+    level: String?,
+    shift: String?,
+): String = importUserMessage(time, covering, lines.joinToString("\n") { (id, text) -> "$id: ${text.replace('\n', ' ')}" }, level, shift)

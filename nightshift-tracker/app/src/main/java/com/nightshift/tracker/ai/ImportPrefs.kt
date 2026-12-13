@@ -28,6 +28,8 @@ object ImportPrefs {
     private const val KEY_KEEP_PHOTO = "keep_photo"
     private const val KEY_GEMMA = "gemma_on"
     private const val KEY_GEMMA_WIFI = "gemma_wifi_only"
+    private const val KEY_LEVEL = "level"
+    private const val KEY_SHIFT_TYPE = "shift_type"
     private const val ALIAS = "nightshift_api_key"
 
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -59,6 +61,16 @@ object ImportPrefs {
     fun gemmaWifiOnly(context: Context): Boolean = prefs(context).getBoolean(KEY_GEMMA_WIFI, true)
 
     fun setGemmaWifiOnly(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_GEMMA_WIFI, on).apply()
+
+    /** intern, reg, at or consultant. Null until it has been set once. */
+    fun level(context: Context): String? = prefs(context).getString(KEY_LEVEL, null)?.takeIf { it in LEVELS }
+
+    fun setLevel(context: Context, level: String) = prefs(context).edit().putString(KEY_LEVEL, level).apply()
+
+    /** nights, days or weekend. Null until it has been set once. */
+    fun shiftType(context: Context): String? = prefs(context).getString(KEY_SHIFT_TYPE, null)?.takeIf { it in SHIFT_TYPES }
+
+    fun setShiftType(context: Context, type: String) = prefs(context).edit().putString(KEY_SHIFT_TYPE, type).apply()
 
     fun hasKey(context: Context): Boolean = prefs(context).contains(KEY_CIPHER)
 

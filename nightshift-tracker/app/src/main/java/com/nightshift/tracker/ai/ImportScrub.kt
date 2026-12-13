@@ -6,7 +6,7 @@ import java.time.Period
 /**
  * Who the photo is about, read on the phone.
  *
- * Only [mrn], [initials], [ward], [bed] and [age] are ever stored. [nameParts]
+ * Only [mrn], [initials], [ward], [room], [bed], [building] and [age] are ever stored. [nameParts]
  * and [dob] exist so the scrub and the leak check know what to look for, and
  * live only in memory for as long as the review screen is open.
  */
@@ -16,6 +16,8 @@ data class LocalIdentity(
     val ward: String = "",
     val bed: String = "",
     val age: String = "",
+    val room: String = "",
+    val building: String = "",
     val nameParts: List<String> = emptyList(),
     val dob: String = "",
 )
@@ -41,7 +43,9 @@ private val TITLES = setOf("mr", "mrs", "ms", "miss", "dr", "prof", "mx", "maste
 
 private val LABELLED_MRN =
     Regex(
-        """\b(?:MRN|URN|UR|U\.R\.?|UR\s*No\.?|Hosp(?:ital)?\s*No\.?)\s*[:#.]?\s*(\d{4,12})\b""",
+        """\b(?:MRN|M\.R\.N\.?|URN|UR|U\.R\.?|UR\s*No\.?|MRN\s*No\.?|Hosp(?:ital)?\s*(?:No|Number|ID)\.?|""" +
+            """Medical\s+Record\s+(?:No|Number)\.?|Med\s*Rec\s*No\.?|Patient\s+(?:ID|No|Number)|PID)""" +
+            """\s*[:#.\-]?\s*(?:No\.?\s*)?[:#]?\s*([0-9OoIl|]{4,12})(?![0-9A-Za-z])""",
         RegexOption.IGNORE_CASE,
     )
 private val DIGIT_RUN = Regex("""(?<!\d)(\d+)(?!\d)""")
@@ -74,8 +78,6 @@ private val LABELLED_DOB =
 private val AGE_LABEL = Regex("""\b(?:Age|Aged)\s*[:.]?\s*(\d{1,3})\b""", RegexOption.IGNORE_CASE)
 private val AGE_SUFFIX = Regex("""\b(\d{1,3})\s*(?:yo|y/o|y\.o\.|yrs?|years?\s+old)\b""", RegexOption.IGNORE_CASE)
 private val AGE_SEX = Regex("""\b(\d{1,3})\s?([MF])\b""")
-private val BED = Regex("""\b(?:bed|bd)\s*[:.]?\s*(\d{1,3}[A-Za-z]?)\b""", RegexOption.IGNORE_CASE)
-private val WARD = Regex("""\b(?:ward|wd)\s*[:.]?\s*(\d{1,2}[A-Za-z]?)\b""", RegexOption.IGNORE_CASE)
 
 private val EMAIL = Regex("""\b[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+\b""")
 private val URL = Regex("""\b(?:https?://|www\.)\S+""", RegexOption.IGNORE_CASE)
@@ -119,9 +121,6 @@ private val ROLE_NAME =
 private val SHORT_DATE =
     Regex("""\b(?:on|from|since|until|till|dated|adm(?:itted)?|d/c|discharged)\s+(\d{1,2}/\d{1,2})\b""", RegexOption.IGNORE_CASE)
 
-/** Ward and bed stay on the phone too. */
-private val LOCATION =
-    Regex("""\b(?:ward|wd|bed|bd|room|rm)\s*[:.]?\s*\d{1,3}[A-Za-z]?\b""", RegexOption.IGNORE_CASE)
 
 /** Things that look like a phone number written in groups, e.g. "62 44 21 11". */
 private val SPACED_DIGITS = Regex("""\b\d{2,4}(?:[ \-]\d{2,4}){2,}\b""")
@@ -141,7 +140,7 @@ fun parseIdentity(
     val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
 
     val mrn =
-        LABELLED_MRN.find(raw)?.groupValues?.get(1)?.takeIf { it.length in mrnDigits }
+        LABELLED_MRN.findAll(raw).mapNotNull { mrnValue(it.groupValues[1]) }.firstOrNull { it.length in mrnDigits }
             ?: DIGIT_RUN.findAll(raw)
                 .map { it.groupValues[1] }
                 .firstOrNull { it.length in mrnDigits && !(it.length == 10 && it.startsWith("0")) && !isPartOfDate(raw, it) }
@@ -189,15 +188,28 @@ fun parseIdentity(
             ?: AGE_SEX.find(raw)?.groupValues?.get(1)?.takeIf { (it.toIntOrNull() ?: 0) in 1..119 }
             ?: ""
 
+    val where = parseLocation(raw)
     return LocalIdentity(
         mrn = mrn,
         initials = initials,
-        ward = WARD.find(raw)?.groupValues?.get(1)?.uppercase().orEmpty(),
-        bed = BED.find(raw)?.groupValues?.get(1)?.uppercase().orEmpty(),
+        ward = where.ward,
+        bed = where.bed,
+        room = where.room,
+        building = where.building,
         age = age,
         nameParts = nameParts,
         dob = dob,
     )
+}
+
+/**
+ * An MRN as the camera read it, with the usual misreads put right: O for 0, I, l or | for 1.
+ * Null when it is mostly letters, so "MRN: Ollie" is not taken for a number.
+ */
+internal fun mrnValue(written: String): String? {
+    if (written.count(Char::isDigit) * 2 < written.length) return null
+    val digits = written.map { c -> when (c) { 'O', 'o' -> '0'; 'I', 'l', '|' -> '1'; else -> c } }.joinToString("")
+    return digits.takeIf { d -> d.all(Char::isDigit) && d.length >= 4 }
 }
 
 private fun nameWords(s: String): List<String> =
@@ -254,8 +266,9 @@ fun scrubForImport(
 
     // The MRN, labelled or bare, wherever it appears.
     replaceAll(LABELLED_MRN) { m ->
-        val digits = m.groupValues[1]
-        m.value.replace(digits, if (digits == identity.mrn) fixed("[MRN]", digits) else numbered("ID", digits))
+        val written = m.groupValues[1]
+        val digits = mrnValue(written) ?: return@replaceAll m.value
+        m.value.replace(written, if (digits == identity.mrn) fixed("[MRN]", written) else numbered("ID", written))
     }
     if (identity.mrn.isNotBlank()) {
         replaceAll(Regex("""(?<!\d)${Regex.escape(identity.mrn)}(?!\d)""")) { fixed("[MRN]", it.value) }
@@ -285,7 +298,12 @@ fun scrubForImport(
     replaceAll(NOK_LABEL) { m -> m.value.replace(m.groupValues[1], numbered("NAME", m.groupValues[1])) }
     replaceAll(TITLE_NAME) { m -> m.value.replace(m.groupValues[1], numbered("NAME", m.groupValues[1])) }
     replaceAll(ROLE_NAME) { m -> m.value.replace(m.groupValues[1], numbered("NAME", m.groupValues[1])) }
-    replaceAll(LOCATION) { fixed("[LOC]", it.value) }
+    // Building, ward, room and bed stay on the phone too, however they are written.
+    replaceAll(LOCATION_LABEL) { m -> m.value.replace(m.groupValues[1], fixed("[LOC]", m.groupValues[1])) }
+    replaceAll(LOCATION_CODE) { fixed("[LOC]", it.value) }
+    replaceAll(LOCATION_WORDS) { fixed("[LOC]", it.value) }
+    replaceAll(BUILDING) { fixed("[LOC]", it.value) }
+    text = text.replace(Regex("""\[LOC](?:[\s\-/.,|]*\[LOC])+"""), "[LOC]")
 
     // Anything still six digits or longer is some kind of number nobody needs.
     replaceAll(LONG_DIGITS) { numbered("ID", it.value) }
@@ -321,19 +339,63 @@ fun leakCheck(
     }
 }
 
+/** The word under [offset], or null on a space or a placeholder. */
+fun wordRangeAt(
+    text: String,
+    offset: Int,
+): IntRange? {
+    if (offset !in text.indices) return null
+    if (text[offset].isWhitespace()) return null
+    if (PLACEHOLDER.findAll(text).any { offset in it.range }) return null
+    var start = offset
+    var end = offset
+    while (start > 0 && !text[start - 1].isWhitespace()) start--
+    while (end < text.length && !text[end].isWhitespace()) end++
+    return start until end
+}
+
 /** The word under [offset] replaced with [X], for the tap-to-blank review. */
 fun blankWordAt(
     text: String,
     offset: Int,
 ): String {
-    if (offset !in text.indices) return text
-    if (text[offset].isWhitespace()) return text
-    PLACEHOLDER.findAll(text).firstOrNull { offset in it.range }?.let { return text }
-    var start = offset
-    var end = offset
-    while (start > 0 && !text[start - 1].isWhitespace()) start--
-    while (end < text.length && !text[end].isWhitespace()) end++
-    return text.substring(0, start) + "[X]" + text.substring(end)
+    val r = wordRangeAt(text, offset) ?: return text
+    return text.replaceRange(r, "[X]")
+}
+
+/** What a tapped word on the review screen can be set as. */
+enum class TapField(val label: String) {
+    Bed("Bed"),
+    Room("Room"),
+    Ward("Ward"),
+    Building("Building"),
+    Mrn("MRN"),
+    Name("Name"),
+    Blank("Blank it"),
+}
+
+/** The tapped word as the field wants it: "B06" as a bed is "6", "TCHB05" as a building is "B05". */
+fun tapValue(
+    word: String,
+    field: TapField,
+): String? {
+    val w = word.trim().trim(',', '.', ':', ';', '(', ')', '[', ']', '"', '\'')
+    if (w.isBlank()) return null
+    val where = parseLocation(w)
+    val lastCode = Regex("""\d{1,3}[A-Za-z]?""").findAll(w).lastOrNull()?.value
+    return when (field) {
+        TapField.Bed -> where.bed.ifBlank { lastCode?.let(::dropZeros) }
+        TapField.Room -> where.room.ifBlank { lastCode?.let(::dropZeros) }
+        TapField.Ward ->
+            where.ward.ifBlank {
+                w.uppercase().removePrefix("WARD").removePrefix("WD").trim(' ', ':', '.')
+                    .takeIf { Regex("""[0-9A-Z]{1,6}""").matches(it) }?.let(::dropZeros)
+            }
+        TapField.Building -> where.building.ifBlank { w.filter(Char::isDigit).takeIf { it.isNotEmpty() }?.let(::buildingCode) }
+        TapField.Mrn -> mrnValue(w.filter { it.isLetterOrDigit() || it == '|' })
+        TapField.Name -> w.takeIf { it.length >= 2 && it.first().isLetter() }
+        TapField.Blank -> w
+    }?.takeIf { it.isNotBlank() }
 }
 
 /**
@@ -360,13 +422,27 @@ private val SHORT_LOC = Regex("""\d{1,3}[A-Z]?""")
 /**
  * The bed label for an imported job: "12W9B" for bed 12 on ward 9B, as typing
  * "b12w9b" gives, so a bed typed earlier is matched. A bed or ward that doesn't
- * fit that shape keeps its own words ("12 ICU"). No bed means no label: a job is
- * never filed under a ward alone.
+ * fit that shape keeps its own words ("12 ICU"). A room and a building go on
+ * the end ("6W7A R3 B05"), because bed 6 on 7A in building 5 is not bed 6 on 7A
+ * in the main building. No bed means no label: a job is never filed under a
+ * ward alone.
  */
-fun importBedLabel(bed: String, ward: String): String {
+fun importBedLabel(
+    bed: String,
+    ward: String,
+    room: String = "",
+    building: String = "",
+): String {
     val b = bed.trim().uppercase().removePrefix("BED").trim()
     val w = ward.trim().uppercase().removePrefix("WARD").trim()
     if (b.isBlank()) return ""
-    if (w.isBlank()) return b
-    return if (SHORT_LOC.matches(b) && SHORT_LOC.matches(w)) "${b}W$w" else "$b $w"
+    val base =
+        when {
+            w.isBlank() -> b
+            SHORT_LOC.matches(b) && SHORT_LOC.matches(w) -> "${b}W$w"
+            else -> "$b $w"
+        }
+    val r = room.trim().uppercase().removePrefix("ROOM").removePrefix("RM").trim()
+    val bld = building.trim().uppercase()
+    return listOfNotNull(base, r.takeIf { it.isNotBlank() }?.let { "R$it" }, bld.takeIf { it.isNotBlank() }).joinToString(" ")
 }

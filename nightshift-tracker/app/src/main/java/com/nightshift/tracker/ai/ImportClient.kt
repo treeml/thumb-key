@@ -23,13 +23,25 @@ object ImportClient {
         apiKey: String,
         model: String,
         userMessage: String,
-    ): Result<ImportResult> =
+    ): Result<ImportResult> = post(apiKey) { buildImportRequest(model, userMessage).toString() to ::parseImportResponse }
+
+    /** The AI tidy: the whole board, already scrubbed, re-sorted in one call. */
+    suspend fun tidy(
+        apiKey: String,
+        model: String,
+        userMessage: String,
+    ): Result<List<TidyItem>> = post(apiKey) { buildTidyRequest(model, userMessage).toString() to ::parseTidyResponse }
+
+    private suspend fun <T> post(
+        apiKey: String,
+        build: () -> Pair<String, (String) -> Result<T>>,
+    ): Result<T> =
         withContext(Dispatchers.IO) {
             runCatching {
                 if (apiKey.isBlank()) error("No API key. Add one in Settings.")
                 val url = URL(ENDPOINT)
                 check(url.protocol == "https" && url.host == HOST)
-                val body = buildImportRequest(model, userMessage).toString()
+                val (body, parse) = build()
                 val conn = url.openConnection() as HttpURLConnection
                 try {
                     conn.requestMethod = "POST"
@@ -49,7 +61,7 @@ object ImportClient {
                             ?.use { it.readText() }
                             .orEmpty()
                     if (code !in 200..299) error(friendlyError(code, text))
-                    parseImportResponse(text).getOrThrow()
+                    parse(text).getOrThrow()
                 } finally {
                     conn.disconnect()
                 }
