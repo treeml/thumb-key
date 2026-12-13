@@ -83,6 +83,20 @@ private val GIVEN_LABEL =
 
 /** "SMITH, John" printed at the start of a label line, surname in capitals. */
 private val CAPS_NAME_LINE = Regex("""^\s*([A-Z][A-Z'\-]{1,})\s*,\s*([A-Z][A-Za-z'\-]+)""")
+
+/**
+ * DHR's banner: "SMITH, John Anthony" or "smith, John Anthony", surname in any
+ * case, then capitalised given names, then the end of the line, a gap, a
+ * bracket or a number. Clinical words before a comma ("Plan, Review") are not names.
+ */
+private val BANNER_NAME =
+    Regex("""^\s*([A-Za-z][A-Za-z'\-]{1,30})\s*,\s*([A-Z][A-Za-z'\-]+(?:\s[A-Z][A-Za-z'\-]+){0,3})(?=\s{2,}|\s*\(|\s*$|\s+\d)""")
+private val NOT_SURNAMES =
+    setOf(
+        "plan", "note", "notes", "review", "impression", "imp", "issues", "issue", "hx", "pmhx", "dx", "obs",
+        "bloods", "meds", "assessment", "ok", "yes", "no", "pt", "patient", "ward", "bed", "room", "team",
+        "unit", "doctor", "dr", "nurse", "consultant", "reg", "intern", "and", "or", "the", "nil", "for",
+    )
 private val DATE = Regex("""\b\d{1,2}[/.\-]\d{1,2}[/.\-](?:\d{4}|\d{2})\b""")
 private val WORD_DATE =
     Regex(
@@ -181,7 +195,12 @@ fun parseIdentity(
     SURNAME_LABEL.find(raw)?.let { surname = it.groupValues[1].trim() }
     GIVEN_LABEL.find(raw)?.let { given = it.groupValues[1].trim() }
     if (given.isBlank() && surname.isBlank()) {
-        lines.take(6).firstNotNullOfOrNull { CAPS_NAME_LINE.find(it) }?.let {
+        (
+            lines.take(6).firstNotNullOfOrNull { CAPS_NAME_LINE.find(it) }
+                ?: lines.take(12).firstNotNullOfOrNull { l ->
+                    BANNER_NAME.find(l)?.takeIf { it.groupValues[1].lowercase() !in NOT_SURNAMES }
+                }
+        )?.let {
             surname = it.groupValues[1]
             given = it.groupValues[2]
         }
