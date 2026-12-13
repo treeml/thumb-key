@@ -199,6 +199,9 @@ fun JobDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            // The job's photos, straight under its words: tap to view, or add one.
+            PhotoStrip(ownerId = job.id, vm = vm, generation = generation, force = true)
+
             NsAction(
                 label = "Scan a chart into this task",
                 onClick = { scan() },
@@ -263,8 +266,6 @@ fun JobDetailScreen(
             }
 
             if (job.aiJson != null) AiJobSection(job, vm)
-
-            PhotoStrip(ownerId = job.id, vm = vm, generation = generation, force = true)
 
             TeamSection(vm = vm, selected = job.team, onSelect = { vm.setJobTeam(job.id, it) })
 

@@ -25,6 +25,9 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bloodtype
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Healing
 import androidx.compose.material.icons.filled.LocalHospital
@@ -314,6 +317,52 @@ private fun LocalField(
     )
 }
 
+/** Job types that mean going to see the patient: shown as REVIEW on the board, so no separate Review button is needed. */
+val REVIEW_TYPES = setOf("clinical_review", "deterioration", "chest_pain", "fall", "fever", "pain", "low_bsl", "low_urine_output", "admission")
+
+/**
+ * One button in the board's top row: an icon over a short word. Every button
+ * takes an equal share of the row, so the row fits the screen with no sideways
+ * scrolling.
+ */
+@Composable
+fun RowScope.BarButton(
+    label: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    tone: Color = TextSecondary,
+    filled: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val color = if (enabled) tone else tone.copy(alpha = 0.4f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier =
+            Modifier
+                .weight(1f)
+                .background(if (filled) tone.copy(alpha = 0.18f) else Surface1, RoundedCornerShape(Radius.sm))
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(vertical = 8.dp),
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides color) { icon() }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Sparkles with a small download arrow: import from a photo. */
+@Composable
+fun ImportIcon() {
+    Box(Modifier.size(24.dp)) {
+        Icon(Icons.Filled.AutoAwesome, contentDescription = "Import from a photo", modifier = Modifier.size(22.dp).align(Alignment.TopStart))
+        Icon(
+            Icons.Filled.Download,
+            contentDescription = null,
+            modifier = Modifier.size(12.dp).align(Alignment.BottomEnd).background(Surface1, RoundedCornerShape(6.dp)),
+        )
+    }
+}
+
 /** One small picture per kind of job, so the board can be read without reading it. */
 fun jobTypeIcon(type: String?): ImageVector? =
     when (type) {
@@ -536,7 +585,7 @@ private fun Bullets(
  * review screen does that.
  */
 @Composable
-fun AiImportButton(vm: MainViewModel) {
+fun RowScope.AiImportButton(vm: MainViewModel) {
     val context = LocalContext.current
     var choose by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
@@ -576,12 +625,7 @@ fun AiImportButton(vm: MainViewModel) {
             if (uri != null) read(uri, null)
         }
 
-    NsAction(
-        label = "AI import",
-        onClick = { choose = true },
-        icon = Icons.Filled.AutoAwesome,
-        tone = Accent,
-    )
+    BarButton(label = "Import", onClick = { choose = true }, icon = { ImportIcon() }, tone = Accent)
     if (choose) {
         AlertDialog(
             onDismissRequest = { choose = false },

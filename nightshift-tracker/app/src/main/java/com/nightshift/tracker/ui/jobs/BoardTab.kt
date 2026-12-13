@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bed
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Schedule
@@ -189,68 +190,79 @@ fun BoardTab(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(key = "board-actions") {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 4.dp).horizontalScroll(rememberScrollState()),
-                    ) {
-                        NsAction(
-                            label = "Review",
-                            onClick = { vm.openNewReview() },
-                            icon = Icons.Filled.Add,
-                            tone = Accent,
-                        )
-                        AiImportButton(vm)
-                        if (hasKey && items.any { it is BoardItem.JobItem }) {
-                            NsAction(
-                                label = if (tidying) "Tidying…" else "Tidy",
-                                onClick = { vm.tidyBoard() },
-                                icon = Icons.Filled.AutoAwesome,
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.sm), modifier = Modifier.padding(bottom = 4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            AiImportButton(vm)
+                            if (hasKey && items.any { it is BoardItem.JobItem }) {
+                                BarButton(
+                                    label = if (tidying) "Tidying" else "Tidy",
+                                    onClick = { vm.tidyBoard() },
+                                    icon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = "Tidy the board", modifier = Modifier.size(22.dp)) },
+                                    tone = Accent,
+                                    enabled = !tidying,
+                                )
+                            }
+                            if (undoLabel != null) {
+                                BarButton(
+                                    label = "Undo",
+                                    onClick = { vm.undoLast() },
+                                    icon = { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(22.dp)) },
+                                )
+                            }
+                            BarButton(
+                                label = if (byUrgency) "Urgent" else "By bed",
+                                onClick = { byUrgency = !byUrgency },
+                                icon = {
+                                    Icon(
+                                        if (byUrgency) Icons.Filled.Schedule else Icons.Filled.Bed,
+                                        contentDescription = if (byUrgency) "Sorted by urgency" else "Sorted by bed",
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                },
                                 tone = Accent,
-                                enabled = !tidying,
+                                filled = byUrgency,
                             )
-                        }
-                        if (undoLabel != null) {
-                            NsAction(
-                                label = "Undo",
-                                onClick = { vm.undoLast() },
-                                icon = Icons.AutoMirrored.Filled.Undo,
+                            if (shiftPhotos.isNotEmpty() || archivedPhotos.isNotEmpty()) {
+                                BarButton(
+                                    label = if (shiftPhotos.isNotEmpty()) "Photos ${shiftPhotos.size}" else "Photos",
+                                    onClick = { showPhotos = true },
+                                    icon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = "Photos", modifier = Modifier.size(22.dp)) },
+                                )
+                            }
+                            BarButton(
+                                label = if (expanded) "Full" else "1 line",
+                                onClick = { AppSettings.setExpandRows(context, !expanded) },
+                                icon = {
+                                    Icon(
+                                        if (expanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
+                                        contentDescription = if (expanded) "Full text" else "One line",
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                },
+                                filled = expanded,
                             )
+                            if (watchedLabels.isNotEmpty()) {
+                                BarButton(
+                                    label = "Watch ${watchedLabels.size}",
+                                    onClick = { watchOnly = !watchOnly },
+                                    icon = {
+                                        Icon(
+                                            if (watchOnly) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                            contentDescription = "Watched beds",
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    },
+                                    tone = SoonYellow,
+                                    filled = watchOnly,
+                                )
+                            }
                         }
-                        NsAction(
-                            label = if (byUrgency) "By urgency" else "By bed",
-                            onClick = { byUrgency = !byUrgency },
-                            icon = if (byUrgency) Icons.Filled.Schedule else Icons.Filled.Bed,
-                            filled = byUrgency,
-                        )
-                        if (shiftPhotos.isNotEmpty() || archivedPhotos.isNotEmpty()) {
-                            NsAction(
-                                label = if (shiftPhotos.isNotEmpty()) "Photos ${shiftPhotos.size}" else "Photos",
-                                onClick = { showPhotos = true },
-                                icon = Icons.Filled.PhotoLibrary,
-                            )
-                        }
-                        NsAction(
-                            label = if (expanded) "Full text" else "One line",
-                            onClick = { AppSettings.setExpandRows(context, !expanded) },
-                            icon = if (expanded) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore,
-                            filled = expanded,
-                        )
                         if (focused != null) {
                             NsAction(
                                 label = "${bedLabel(focused)}  ✕",
                                 onClick = { vm.focusBed(null) },
                                 tone = Accent,
                                 filled = true,
-                            )
-                        }
-                        if (watchedLabels.isNotEmpty()) {
-                            NsAction(
-                                label = "Watching ${watchedLabels.size}",
-                                onClick = { watchOnly = !watchOnly },
-                                icon = if (watchOnly) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                tone = SoonYellow,
-                                filled = watchOnly,
                             )
                         }
                     }
@@ -587,6 +599,10 @@ private fun BoardRow(
             )
             if (typeIcon != null) {
                 Icon(typeIcon, contentDescription = ai?.job_type, tint = urgency.takeIf { due != null || item.priority == 1 } ?: TextSecondary, modifier = Modifier.size(16.dp))
+            }
+            if (ai?.job_type in REVIEW_TYPES) {
+                // Claude decided this one means going to see the patient.
+                NsChip("REVIEW", Accent)
             }
             if (item is BoardItem.JobItem && item.job.id in photoOwners) {
                 Icon(Icons.Filled.PhotoCamera, contentDescription = "Has a photo", tint = TextSecondary, modifier = Modifier.size(14.dp))
