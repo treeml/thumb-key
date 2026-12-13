@@ -44,7 +44,15 @@ private const val TOK_FIRST = """(?:$TOK_CODE|[A-Z]{2,5})"""
 internal val LOCATION_LABEL =
     Regex("""(?i:\b(?:current\s+|bed\s+)?(?:location|loc))\s*[:\-]\s*($TOK_FIRST(?:[\s\-/.,]+$TOK_CODE){0,5})""")
 
-private val WARD_LABEL = Regex("""(?i:\b(?:ward|wd))\s*[:.#\-]?\s*([A-Za-z]{0,3}\d{1,2}[A-Za-z]{0,2}|[A-Z]{2,5})$END""")
+/**
+ * "Ward 9B", and DHR's "Ward:TCH 10A" or "Ward:TCHB05 7A": "TCH" is the hospital
+ * and "B05" the building, so neither is ever the ward.
+ */
+private val WARD_LABEL =
+    Regex(
+        """(?i:\b(?:ward|wd))\s*[:.#\-]?\s*(?:TCH[\s\-]?)?(?:(B0\d)[\s\-]?)?""" +
+            """(?!TCH$END)([A-Za-z]{0,3}\d{1,2}[A-Za-z]{0,2}|[A-Z]{2,5})$END""",
+    )
 private val ROOM_LABEL = Regex("""(?i:\b(?:room|rm))\s*[:.#\-]?\s*(\d{1,3}[A-Za-z]?)$END""")
 /** "Bd" counts as bed only written that way: "bd" and "BD" are twice daily on a drug chart. */
 private val BED_LABEL = Regex("""(?:(?i:\bbed)|\bBd)\s*[:.#\-]?\s*(\d{1,3}[A-Za-z]?)$END""")
@@ -56,7 +64,7 @@ private val BED_LABEL = Regex("""(?:(?i:\bbed)|\bBd)\s*[:.#\-]?\s*(\d{1,3}[A-Za-
  */
 internal val LOCATION_WORDS =
     Regex(
-        """(?i:\b(?:ward|wd|bed|bd|room|rm))\s*[:.#\-]?\s*""" +
+        """(?i:\b(?:ward|wd|bed|bd|room|rm))\s*[:.#\-]?\s*(?:TCH[\s\-]?)?(?:B0\d[\s\-]?)?""" +
             """(?:[A-Za-z]{0,3}\d{1,3}[A-Za-z]{0,2}|[A-Z]{2,5})$END""",
     )
 
@@ -86,7 +94,12 @@ fun parseLocation(raw: String): Where {
                 bed = w.bed.ifBlank { dropZeros(g[4].ifBlank { g[5] }) },
             )
     }
-    if (w.ward.isBlank()) WARD_LABEL.find(raw)?.let { w = w.copy(ward = dropZeros(it.groupValues[1])) }
+    if (w.ward.isBlank()) {
+        WARD_LABEL.find(raw)?.let {
+            w = w.copy(ward = dropZeros(it.groupValues[2]))
+            if (w.building.isBlank() && it.groupValues[1].isNotBlank()) w = w.copy(building = buildingCode(it.groupValues[1]))
+        }
+    }
     if (w.room.isBlank()) ROOM_LABEL.find(raw)?.let { w = w.copy(room = dropZeros(it.groupValues[1])) }
     if (w.bed.isBlank()) BED_LABEL.find(raw)?.let { w = w.copy(bed = dropZeros(it.groupValues[1])) }
     // A "B02" inside a ward, room, bed code is that code's bed, never a building.

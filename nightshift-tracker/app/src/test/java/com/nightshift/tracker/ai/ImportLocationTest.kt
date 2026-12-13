@@ -92,3 +92,27 @@ class ImportLocationTest {
         assertEquals("Citizen", tapValue("Citizen,", TapField.Name))
     }
 }
+
+class DhrWardLineTest {
+    @org.junit.Test fun tchIsNotTheWard() {
+        val w = parseLocation("Ward:TCH 10A Room:05 Bed:16")
+        org.junit.Assert.assertEquals("10A", w.ward)
+        org.junit.Assert.assertEquals("5", w.room)
+        org.junit.Assert.assertEquals("16", w.bed)
+        org.junit.Assert.assertEquals("", w.building)
+    }
+
+    @org.junit.Test fun tchBuildingBeforeWard() {
+        val w = parseLocation("Ward:TCHB05 7A Room:2 Bed:06")
+        org.junit.Assert.assertEquals("7A", w.ward)
+        org.junit.Assert.assertEquals("B05", w.building)
+        org.junit.Assert.assertEquals("6", w.bed)
+    }
+
+    @org.junit.Test fun wholeWardIsScrubbed() {
+        val raw = "Ward:TCH 10A Room:05 Bed:16\nneeds fluids"
+        val s = scrubForImport(raw, parseIdentity(raw))
+        org.junit.Assert.assertFalse(s.text, s.text.contains("10A"))
+        org.junit.Assert.assertFalse(s.text, s.text.contains("TCH"))
+    }
+}
