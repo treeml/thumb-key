@@ -352,7 +352,7 @@ private fun LocalField(
 }
 
 /** Job types that mean going to see the patient: shown as REVIEW on the board, so no separate Review button is needed. */
-val REVIEW_TYPES = setOf("clinical_review", "deterioration", "chest_pain", "fall", "fever", "pain", "low_bsl", "low_urine_output", "admission")
+val REVIEW_TYPES = com.nightshift.tracker.ai.REVIEW_JOB_TYPES
 
 /**
  * One button in the board's top row: an icon over a short word. Every button
@@ -531,7 +531,12 @@ fun AiJobSection(
     val r = remember(job.aiJson) { ImportResult.fromJson(job.aiJson) } ?: return
     var showSource by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-        SectionLabel(if (job.aiSource != null) "FROM PHOTO" else "SORTED BY CLAUDE", tone = Accent)
+        // Your own words first: they are never changed by Tidy or Claude.
+        r.original?.takeIf { it.isNotBlank() && it != job.text }?.let { YourWords(job.id, it, vm) }
+        when {
+            job.aiSource != null -> SectionLabel("FROM PHOTO", tone = Accent)
+            r.sorted -> SectionLabel("SORTED BY CLAUDE", tone = Accent)
+        }
         if (job.id in importing) {
             Text("Sorting with Claude…", color = TextSecondary)
         } else if (job.aiPending) {
@@ -589,8 +594,12 @@ fun AiJobSection(
                 color = TextSecondary,
             )
         }
-        ReviewNoteSection(job, r, vm)
-        r.original?.takeIf { it.isNotBlank() && it != job.text }?.let { YourWords(job.id, it, vm) }
+        if (r.isReview) {
+            ReviewNoteSection(job, r, vm)
+            NsAction("Not a review", { vm.setReview(job.id, false) }, modifier = Modifier.fillMaxWidth())
+        } else {
+            MakeReviewButton(job, vm)
+        }
         job.aiSource?.let { src ->
             NsAction(if (showSource) "Hide what was sent" else "Show what was sent", { showSource = !showSource })
             if (showSource) Text(src, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -617,6 +626,16 @@ private fun YourWords(
         textStyle = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.fillMaxWidth(),
     )
+    NsAction("Put your words back on the board", { vm.restoreOriginal(jobId, words) }, modifier = Modifier.fillMaxWidth())
+}
+
+/** Any job, typed or imported, can become a review: S, O/E, Impression, Plan and a DHR note. */
+@Composable
+fun MakeReviewButton(
+    job: Job,
+    vm: MainViewModel,
+) {
+    NsAction("Make it a review", { vm.setReview(job.id, true) }, tone = Accent, modifier = Modifier.fillMaxWidth())
 }
 
 /**

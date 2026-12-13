@@ -265,7 +265,7 @@ fun JobDetailScreen(
                 }
             }
 
-            if (job.aiJson != null) AiJobSection(job, vm)
+            if (job.aiJson != null) AiJobSection(job, vm) else MakeReviewButton(job, vm)
 
             TeamSection(vm = vm, selected = job.team, onSelect = { vm.setJobTeam(job.id, it) })
 

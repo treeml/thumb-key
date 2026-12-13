@@ -1491,6 +1491,29 @@ class MainViewModel(
         repo.updateJob(current.copy(aiJson = r.copy(original = words).toJson()))
     }
 
+    /** Switches any job to a review (S, O/E, Impression, Plan, DHR note) or back. Typed jobs keep their words. */
+    fun setReview(
+        jobId: String,
+        on: Boolean,
+    ) = viewModelScope.launch {
+        val current = repo.jobDao.byId(jobId) ?: return@launch
+        val r = ImportResult.fromJson(current.aiJson) ?: ImportResult(original = current.text)
+        repo.updateJob(current.copy(aiJson = r.copy(as_review = on).toJson()))
+    }
+
+    /** Puts your own words back as the job's line on the board. Undo puts Tidy's line back. */
+    fun restoreOriginal(
+        jobId: String,
+        words: String,
+    ) = viewModelScope.launch {
+        if (words.isBlank()) return@launch
+        val current = repo.jobDao.byId(jobId) ?: return@launch
+        if (current.text == words) return@launch
+        rememberForUndo("Words put back", listOf(current))
+        repo.updateJob(current.copy(text = words))
+        bumpGeneration()
+    }
+
     fun saveJobReview(
         jobId: String,
         review: com.nightshift.tracker.ai.JobReview,
@@ -1520,7 +1543,8 @@ class MainViewModel(
         val r = ImportResult.fromJson(job.aiJson) ?: return@launch
         val beds = repo.bedDao.forShiftOnce(job.shiftId).associateBy { it.id }
         val (initials, mrn, parts) = whoFor(job, beds)
-        val message = com.nightshift.tracker.ai.noteUserMessage(r.summary.orEmpty(), review)
+        val reason = r.summary?.takeIf { it.isNotBlank() } ?: r.original?.takeIf { it.isNotBlank() } ?: job.text
+        val message = com.nightshift.tracker.ai.noteUserMessage(reason, review)
         val noteBatch = prepareTidy(listOf(TidyJob(job.id, message, initials, mrn, parts)))
         val scrubbed = noteBatch.lines
         if (scrubbed.isEmpty()) {
@@ -1733,7 +1757,15 @@ class MainViewModel(
         result
             .onSuccess { raw ->
                 val invented = inventedPlaceholders(source, raw)
-                val sorted = raw.reidentified(local.initials.orEmpty(), local.mrn.orEmpty()).copy(local = local)
+                val latest = ImportResult.fromJson(current.aiJson)
+                val sorted =
+                    raw.reidentified(local.initials.orEmpty(), local.mrn.orEmpty()).copy(
+                        local = local,
+                        // What was there before Claude's line: kept, never replaced. So are your review and switch.
+                        original = latest?.original ?: stored?.original ?: current.text,
+                        review = latest?.review ?: stored?.review,
+                        as_review = latest?.as_review ?: stored?.as_review,
+                    )
                 val bed = current.bedId?.let { repo.bedDao.byId(it) }
                 val text = (importWho(local, bed) + " " + sorted.summary.orEmpty()).trim()
                 val updated =

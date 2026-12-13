@@ -109,9 +109,15 @@ data class ImportResult(
     val local: LocalFields? = null,
     /** Your own review of this job, and the DHR note written from it. */
     val review: JobReview? = null,
+    /** You switched this job to a review yourself (true) or off again (false). Null: Claude's job type decides. */
+    val as_review: Boolean? = null,
 ) {
     /** True once Claude's reply is in; a pending import holds only [local]. */
     val sorted: Boolean get() = !summary.isNullOrBlank()
+
+    /** Shows the review section and the REVIEW mark: your switch first, then anything already written, then Claude's job type. */
+    val isReview: Boolean
+        get() = as_review ?: (review?.hasContent == true || job_type in REVIEW_JOB_TYPES)
 
     /** What to tick off: [checks], or an older import's workup steps. Ticks in [done] index this. */
     val checkList: List<String>
@@ -358,6 +364,9 @@ data class TidyItem(
 private data class TidyReply(val jobs: List<TidyItem>? = null)
 
 /** What you found when you saw the patient, typed rough. The note is Claude's clean copy, identifiers put back on the phone. */
+/** Claude's job types that mean going to see the patient. */
+val REVIEW_JOB_TYPES = setOf("clinical_review", "deterioration", "chest_pain", "fall", "fever", "pain", "low_bsl", "low_urine_output", "admission")
+
 data class JobReview(
     val s: String = "",
     val oe: String = "",
@@ -367,6 +376,10 @@ data class JobReview(
 ) {
     /** Enough to write a note from: something seen or heard, and an impression. */
     val ready: Boolean get() = (s.isNotBlank() || oe.isNotBlank()) && impression.isNotBlank()
+
+    /** Anything typed at all. Read from Gson, so a field may really be null. */
+    @Suppress("SENSELESS_COMPARISON", "USELESS_ELVIS")
+    val hasContent: Boolean get() = listOf(s, oe, impression, plan, note).any { (it ?: "").isNotBlank() }
 }
 
 const val DHR_NOTE_PROMPT = """You turn an Australian hospital intern's rough ward-review jottings into a clean note to paste into the Digital Health Record (DHR).

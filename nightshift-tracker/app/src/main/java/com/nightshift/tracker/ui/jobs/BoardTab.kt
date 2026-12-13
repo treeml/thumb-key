@@ -610,7 +610,7 @@ private fun BoardRow(
             if (typeIcon != null) {
                 Icon(typeIcon, contentDescription = ai?.job_type, tint = urgency.takeIf { due != null || item.priority == 1 } ?: TextSecondary, modifier = Modifier.size(16.dp))
             }
-            if (ai?.job_type in REVIEW_TYPES) {
+            if (ai?.isReview == true) {
                 // Claude decided this one means going to see the patient.
                 NsChip("REVIEW", Accent)
             }
