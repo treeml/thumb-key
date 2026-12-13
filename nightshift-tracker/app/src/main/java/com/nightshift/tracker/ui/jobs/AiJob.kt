@@ -590,15 +590,33 @@ fun AiJobSection(
             )
         }
         ReviewNoteSection(job, r, vm)
-        r.original?.takeIf { it.isNotBlank() && it != job.text }?.let {
-            SectionLabel("YOUR WORDS")
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        }
+        r.original?.takeIf { it.isNotBlank() && it != job.text }?.let { YourWords(job.id, it, vm) }
         job.aiSource?.let { src ->
             NsAction(if (showSource) "Hide what was sent" else "Show what was sent", { showSource = !showSource })
             if (showSource) Text(src, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         }
     }
+}
+
+/** Your own words for a job, before any tidy: select, copy, cut or change them. Stays on the phone. */
+@Composable
+private fun YourWords(
+    jobId: String,
+    saved: String,
+    vm: MainViewModel,
+) {
+    var words by remember(jobId) { mutableStateOf(saved) }
+    LaunchedEffect(words) {
+        kotlinx.coroutines.delay(700)
+        if (words.isNotBlank() && words != saved) vm.saveOriginal(jobId, words)
+    }
+    SectionLabel("YOUR WORDS")
+    OutlinedTextField(
+        value = words,
+        onValueChange = { words = it },
+        textStyle = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 /**

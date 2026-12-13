@@ -32,3 +32,22 @@ class TidyTest {
         assertTrue(batch.lines[0].second, batch.lines[0].second.contains("[PT]"))
     }
 }
+
+class TypedNameTest {
+    @org.junit.Test fun typedNameIsHiddenAndShownAsInitials() {
+        val batch = prepareTidy(listOf(TidyJob("j", "Chase CTPA 053550 Mary miller", "", "", emptyList())))
+        val checked = checkLines(batch.lines, listOf(Found("Mary miller", "name")))
+        val line = checked.single()
+        org.junit.Assert.assertFalse(line.text, line.text.contains("Mary"))
+        org.junit.Assert.assertFalse(line.text, line.text.contains("miller"))
+        org.junit.Assert.assertFalse(line.text, line.text.contains("053550"))
+        org.junit.Assert.assertEquals("MM", line.nameInitials)
+        org.junit.Assert.assertEquals("Chase CTPA result MM", restoreLine("Chase CTPA result [NAME_1]", line.restore))
+    }
+
+    @org.junit.Test fun initials() {
+        org.junit.Assert.assertEquals("MM", initialsOf("Mary miller"))
+        org.junit.Assert.assertEquals("JS", initialsOf("smith, John".split(", ").reversed().joinToString(" ")))
+        org.junit.Assert.assertEquals("M", initialsOf("Mary"))
+    }
+}

@@ -296,7 +296,7 @@ fun applyFound(
     return GemmaPass(out, added, removed)
 }
 
-private fun stripPlaceholders(text: String) = PLACEHOLDER.replace(text, " ")
+internal fun stripPlaceholders(text: String) = PLACEHOLDER.replace(text, " ")
 
 /** Replaces matches only in the text between placeholders, never inside one. */
 private fun replaceOutsidePlaceholders(

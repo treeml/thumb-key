@@ -26,6 +26,7 @@ import com.nightshift.tracker.ai.Scrubbed
 import com.nightshift.tracker.ai.blankWordAt
 import com.nightshift.tracker.ai.TidyJob
 import com.nightshift.tracker.ai.prepareTidy
+import com.nightshift.tracker.ai.restoreLine
 import com.nightshift.tracker.ai.tidyUserMessage
 import com.nightshift.tracker.alarm.Nudges
 import com.nightshift.tracker.ai.TapField
@@ -1354,6 +1355,19 @@ class MainViewModel(
      * beyond your level. Your own words are kept on the job. One Undo puts the
      * whole board back.
      */
+    /**
+     * Gemma reads the lines on the phone and everything it flags is taken out.
+     * Null when Gemma can't run, so the caller sends nothing.
+     */
+    private suspend fun gemmaCheck(
+        app: Application,
+        lines: List<Pair<String, String>>,
+    ): List<com.nightshift.tracker.ai.CheckedLine>? {
+        if (!GemmaScrubber.available || !ImportPrefs.gemmaOn(app) || !GemmaModel.isReady(app)) return null
+        val outcome = GemmaScrubber.find(app, lines.joinToString("\n") { "${it.first}: ${it.second}" })
+        return (outcome as? GemmaScrubber.Outcome.Ok)?.let { com.nightshift.tracker.ai.checkLines(lines, it.reply.found) }
+    }
+
     /** Who a job is about, for scrubbing: initials, MRN, and the words of a full name on its bed. */
     private fun whoFor(
         job: Job,
@@ -1373,6 +1387,17 @@ class MainViewModel(
 
     /** Jobs whose note is being written now. */
     val noting = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Your words for a job, changed on the job screen. Stays on the phone. */
+    fun saveOriginal(
+        jobId: String,
+        words: String,
+    ) = viewModelScope.launch {
+        val current = repo.jobDao.byId(jobId) ?: return@launch
+        val r = ImportResult.fromJson(current.aiJson) ?: return@launch
+        if (r.original == words) return@launch
+        repo.updateJob(current.copy(aiJson = r.copy(original = words).toJson()))
+    }
 
     fun saveJobReview(
         jobId: String,
@@ -1404,15 +1429,35 @@ class MainViewModel(
         val beds = repo.bedDao.forShiftOnce(job.shiftId).associateBy { it.id }
         val (initials, mrn, parts) = whoFor(job, beds)
         val message = com.nightshift.tracker.ai.noteUserMessage(r.summary.orEmpty(), review)
-        val line = prepareTidy(listOf(TidyJob(job.id, message, initials, mrn, parts))).lines.firstOrNull()?.second
-        if (line == null) {
+        val scrubbed = prepareTidy(listOf(TidyJob(job.id, message, initials, mrn, parts))).lines
+        if (scrubbed.isEmpty()) {
             snackbarHostState.showSnackbar("A name or number in your review can't be hidden. Take it out and try again.")
             return@launch
         }
         noting.value = noting.value + jobId
+        val checked =
+            try {
+                gemmaCheck(app, scrubbed)
+            } catch (e: Exception) {
+                noting.value = noting.value - jobId
+                throw e
+            }
+        val line = checked?.firstOrNull()
+        if (line == null) {
+            noting.value = noting.value - jobId
+            snackbarHostState.showSnackbar(
+                if (checked == null) {
+                    "The note needs the on-phone Gemma check (Settings, AI IMPORT) so names you typed are hidden. Nothing sent."
+                } else {
+                    "A name in your review couldn't be hidden. Take it out and try again."
+                },
+                duration = SnackbarDuration.Long,
+            )
+            return@launch
+        }
         val result =
             try {
-                ImportClient.note(ImportPrefs.apiKey(app), ImportPrefs.model(app), line)
+                ImportClient.note(ImportPrefs.apiKey(app), ImportPrefs.model(app), line.text)
             } finally {
                 noting.value = noting.value - jobId
             }
@@ -1420,7 +1465,7 @@ class MainViewModel(
             .onSuccess { text ->
                 val latest = repo.jobDao.byId(jobId) ?: return@onSuccess
                 val lr = ImportResult.fromJson(latest.aiJson) ?: return@onSuccess
-                val note = reidentify(text, initials, mrn)
+                val note = restoreLine(reidentify(text, initials, mrn), line.restore)
                 repo.updateJob(latest.copy(aiJson = lr.copy(review = review.copy(note = note)).toJson()))
             }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Note failed.") }
     }
@@ -1452,6 +1497,21 @@ class MainViewModel(
                 return@launch
             }
             tidying.value = true
+            // Names typed into a job have no label to find them by, so Gemma reads every line first.
+            val checked = try { gemmaCheck(app, batch.lines) } finally { tidying.value = false }
+            if (checked == null) {
+                snackbarHostState.showSnackbar(
+                    "Tidy needs the on-phone Gemma check (Settings, AI IMPORT) so names you typed are hidden. Nothing sent.",
+                    duration = SnackbarDuration.Long,
+                )
+                return@launch
+            }
+            if (checked.isEmpty()) {
+                snackbarHostState.showSnackbar("Nothing to tidy that can leave the phone safely.")
+                return@launch
+            }
+            val byLine = checked.associateBy { it.id }
+            tidying.value = true
             val result =
                 try {
                     ImportClient.tidy(
@@ -1461,7 +1521,7 @@ class MainViewModel(
                             tidyUserMessage(
                                 importClock.format(Date()),
                                 shift.pod,
-                                batch.lines,
+                                checked.map { it.id to it.text },
                                 ImportPrefs.level(app),
                                 ImportPrefs.shiftType(app),
                             ),
@@ -1474,10 +1534,13 @@ class MainViewModel(
                     val before = mutableListOf<Job>()
                     var changed = 0
                     items.forEach { item ->
-                        val target = batch.ids[item.id ?: return@forEach] ?: return@forEach
+                        val line = byLine[item.id ?: return@forEach] ?: return@forEach
+                        val typed = batch.ids[line.id] ?: return@forEach
+                        // A typed job with a name in it shows that name as initials.
+                        val target = typed.copy(initials = typed.initials.ifBlank { line.nameInitials })
                         val current = repo.jobDao.byId(target.jobId) ?: return@forEach
                         if (current.status == 2) return@forEach
-                        val headline = reidentify(item.summary.orEmpty(), target.initials, target.mrn).trim()
+                        val headline = restoreLine(reidentify(item.summary.orEmpty(), target.initials, target.mrn), line.restore).trim()
                         if (headline.isBlank()) return@forEach
                         val old = ImportResult.fromJson(current.aiJson)
                         val kept = old?.original ?: current.text
@@ -1487,7 +1550,7 @@ class MainViewModel(
                                 summary = headline,
                                 priority = item.priority,
                                 due_by = item.due_by?.takeIf { it.isNotBlank() } ?: old?.due_by,
-                                consult = item.consult?.takeIf { it.isNotBlank() }?.let { reidentify(it, target.initials, target.mrn) },
+                                consult = item.consult?.takeIf { it.isNotBlank() }?.let { restoreLine(reidentify(it, target.initials, target.mrn), line.restore) },
                                 original = kept,
                                 model = old?.model ?: ImportPrefs.model(app),
                             )
@@ -1500,7 +1563,8 @@ class MainViewModel(
                     }
                     rememberForUndo("Tidy", before)
                     bumpGeneration()
-                    val left = if (batch.skipped.isEmpty()) "" else " ${batch.skipped.size} left as they were (couldn't be cleaned)."
+                    val notSent = batch.skipped.size + (batch.lines.size - checked.size)
+                    val left = if (notSent == 0) "" else " $notSent left as they were (couldn't be cleaned)."
                     val res = snackbarHostState.showSnackbar("Tidied $changed jobs.$left", actionLabel = "UNDO", duration = SnackbarDuration.Long)
                     if (res == SnackbarResult.ActionPerformed) undoLast()
                 }.onFailure { e ->
