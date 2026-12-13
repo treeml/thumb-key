@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -141,6 +142,37 @@ fun ImportReviewDialog(vm: MainViewModel) {
                     LocalField("Ward", id.ward, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(ward = it.uppercase())) }
                     LocalField("Room", id.room, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(room = it.uppercase())) }
                     LocalField("Bed", id.bed, Modifier.weight(1f)) { vm.editImportIdentity(id.copy(bed = it.uppercase())) }
+                }
+
+                val missing =
+                    listOf("initials" to id.initials, "MRN" to id.mrn, "ward" to id.ward, "bed" to id.bed)
+                        .filter { it.second.isBlank() }
+                        .map { it.first }
+                var showRead by remember(draft.serial) { mutableStateOf(false) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (missing.isEmpty()) "All four found." else "Not found: ${missing.joinToString()}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (missing.isEmpty()) TextSecondary else SoonYellow,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showRead = !showRead }) {
+                        Text(if (showRead) "Hide photo text" else "What the camera read")
+                    }
+                }
+                if (showRead) {
+                    Text(
+                        draft.ocr,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .background(Surface1, RoundedCornerShape(Radius.sm))
+                                .padding(Space.sm)
+                                .verticalScroll(rememberScrollState()),
+                    )
                 }
 
                 SectionLabel("WILL BE SENT TO CLAUDE", tone = Accent)
@@ -591,15 +623,15 @@ fun RowScope.AiImportButton(vm: MainViewModel) {
     var pending by remember { mutableStateOf<String?>(null) }
 
     fun read(uri: android.net.Uri, cameraFile: String?) {
-        TextScan.read(
+        TextScan.readLaidOut(
             context = context,
             uri = uri,
-            onDone = { text ->
-                if (text.isBlank()) {
+            onDone = { read ->
+                if (read.text.isBlank()) {
                     cameraFile?.let { runCatching { PhotoStore.file(context, it).delete() } }
                     Toast.makeText(context, "Couldn't read any text", Toast.LENGTH_SHORT).show()
                 } else {
-                    vm.startImport(text, cameraFile)
+                    vm.startImport(read, cameraFile)
                 }
             },
             onError = { message ->

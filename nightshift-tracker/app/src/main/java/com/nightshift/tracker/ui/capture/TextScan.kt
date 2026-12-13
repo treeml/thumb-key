@@ -5,6 +5,9 @@ import android.net.Uri
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.nightshift.tracker.ai.OcrLine
+import com.nightshift.tracker.ai.OcrRead
+import com.nightshift.tracker.ai.layoutOcr
 
 /**
  * Reading a wristband, a bed card or a sticker with the camera.
@@ -29,6 +32,35 @@ object TextScan {
                 recognizer
                     .process(image)
                     .addOnSuccessListener { onDone(it.text) }
+                    .addOnFailureListener { onError("Couldn't read any text") }
+            }
+    }
+
+    /**
+     * The same reading, with each line's place in the photo kept, so text side by
+     * side stays on one line and a value printed under its label is paired with it.
+     */
+    fun readLaidOut(
+        context: Context,
+        uri: Uri,
+        onDone: (OcrRead) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        runCatching { InputImage.fromFilePath(context, uri) }
+            .onFailure { onError("Couldn't open the photo") }
+            .onSuccess { image ->
+                recognizer
+                    .process(image)
+                    .addOnSuccessListener { result ->
+                        val lines =
+                            result.textBlocks.flatMap { block ->
+                                block.lines.mapNotNull { l ->
+                                    l.boundingBox?.let { b -> OcrLine(l.text, b.left, b.top, b.right, b.bottom) }
+                                }
+                            }
+                        val laid = if (lines.isEmpty()) OcrRead(result.text) else layoutOcr(lines)
+                        onDone(if (laid.text.isBlank()) OcrRead(result.text) else laid)
+                    }
                     .addOnFailureListener { onError("Couldn't read any text") }
             }
     }

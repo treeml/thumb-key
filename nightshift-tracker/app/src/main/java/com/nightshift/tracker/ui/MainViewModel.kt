@@ -1123,10 +1123,12 @@ class MainViewModel(
 
     fun setImportKey(value: String) = ImportPrefs.setApiKey(getApplication(), value)
 
-    fun startImport(ocr: String, photoName: String?) {
+    fun startImport(read: com.nightshift.tracker.ai.OcrRead, photoName: String?) {
         val app = getApplication<Application>()
+        // Labels paired with the value printed under them help read who and where; they stay on the phone.
+        val ocr = if (read.pairs.isBlank()) read.text else read.text + "\n" + read.pairs
         val identity = parseIdentity(ocr, ImportPrefs.mrnDigits(app))
-        val body = scanToTaskText(ocr).ifBlank { ocr }
+        val body = scanToTaskText(read.text).ifBlank { read.text }
         val scrubbed = scrubForImport(body, identity)
         val serial = ++importSerial
         val gemma =
